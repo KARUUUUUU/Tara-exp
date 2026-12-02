@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+/* Design tokens pulled from the Figma file "Tara Prototype Design" */
+@theme {
+  --color-brand: #ebb923;
+  --color-brand-dark: #e0b422;
+  --color-brand-soft: #faebc6;
+  --color-cream: #f5f3e5;
+  --color-ink: #000000;
+  --color-muted: #949494;
+  --color-line: #e0e0e0;
+  --color-surface: #f5f5f5;
+
+  --font-sans: "Helvetica Neue", Helvetica, "Roboto", Arial, system-ui, sans-serif;
+  --font-roboto: "Roboto", "Helvetica Neue", Arial, sans-serif;
+
+  --shadow-card: 0 2px 8px rgb(0 0 0 / 0.12);
+  --shadow-pill: 0 2px 6px rgb(0 0 0 / 0.18);
+}
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: #e9e6da; color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+.logo-shadow { filter: drop-shadow(5px 5px 0 #000); }
+
+/* Desktop: the screens were designed at phone scale (11–14px type), so scale content up on wide screens. */
+:root { --z: 1; }
+@media (min-width: 1024px) { :root { --z: 1.12; } }
+@media (min-width: 1440px) { :root { --z: 1.25; } }
+.desk-zoom { zoom: var(--z); }
+/* Content column: 1024px in (zoomed) content space; unzoomed bars use calc(1024px * var(--z)) to line up. */
+
+/* ---------- Motion ----------
+   Tailwind v4 positions things with the `translate` property, so animations here use
+   `transform` and press feedback uses `scale`; neither fights the layout classes. */
+:root {
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+}
+
+/* Press feedback for every tappable thing */
+button, a, label:has(> input[type="radio"]), [role="tab"] {
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 140ms var(--ease-spring), background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 180ms ease, box-shadow 180ms ease;
+}
+button:not(:disabled):active, a:active, label:has(> input[type="radio"]):active { scale: .96; transition-duration: 60ms; }
+.press-deep:not(:disabled):active { scale: .9; }
+.press-none:active { scale: 1 !important; }
+
+/* Page transitions (picked by direction in <Screen>) */
+@keyframes page-forward { from { opacity: 0; transform: translateX(28%); } to { opacity: 1; transform: none; } }
+@keyframes page-back    { from { opacity: 0; transform: translateX(-22%); } to { opacity: 1; transform: none; } }
+@keyframes page-up      { from { opacity: 0; transform: translateY(12%); } to { opacity: 1; transform: none; } }
+@keyframes page-fade    { from { opacity: 0; } to { opacity: 1; } }
+.page-forward { animation: page-forward 320ms var(--ease-out) both; }
+.page-back    { animation: page-back 300ms var(--ease-out) both; }
+.page-up      { animation: page-up 340ms var(--ease-out) both; }
+.page-fade    { animation: page-fade 220ms ease-out both; }
+
+/* Sheets, cards, overlays */
+@keyframes sheet-up   { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes sheet-down { from { transform: none; } to { transform: translateY(100%); } }
+@keyframes fade-in    { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out   { from { opacity: 1; } to { opacity: 0; } }
+@keyframes pop-in     { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes pop-out    { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(24px) scale(.97); } }
+.animate-sheet-up   { animation: sheet-up 300ms var(--ease-out) both; }
+.animate-sheet-down { animation: sheet-down 220ms ease-in both; }
+.animate-fade-in    { animation: fade-in 220ms ease-out both; }
+.animate-fade-out   { animation: fade-out 200ms ease-in both; }
+.animate-pop-in     { animation: pop-in 260ms var(--ease-out) both; }
+.animate-pop-out    { animation: pop-out 180ms ease-in both; }
+
+/* Feedback moments */
+@keyframes pop     { 0% { transform: scale(1); } 35% { transform: scale(1.35); } 65% { transform: scale(.92); } 100% { transform: scale(1); } }
+@keyframes bounce-in { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes shake   { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(3px); } 30%, 50%, 70% { transform: translateX(-5px); } 40%, 60% { transform: translateX(5px); } }
+@keyframes rise    { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes pin-drop { 0% { opacity: 0; transform: translateY(-28px); } 60% { opacity: 1; transform: translateY(3px); } 100% { transform: none; } }
+@keyframes ring    { from { box-shadow: 0 0 0 0 rgb(235 185 35 / .55); } to { box-shadow: 0 0 0 14px rgb(235 185 35 / 0); } }
+@keyframes spin-pop { 0% { transform: rotate(0) scale(1); } 40% { transform: rotate(-14deg) scale(1.12); } 100% { transform: rotate(0) scale(1); } }
+.animate-pop       { animation: pop 420ms var(--ease-out); }
+.animate-bounce-in { animation: bounce-in 380ms var(--ease-spring) both; }
+.animate-shake     { animation: shake 420ms ease-in-out; }
+.animate-rise      { animation: rise 420ms var(--ease-out) both; }
+.animate-pin-drop  { animation: pin-drop 480ms var(--ease-out) both; }
+.animate-ring      { animation: ring 700ms ease-out; }
+.animate-spin-pop  { animation: spin-pop 420ms var(--ease-spring); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  button:active, a:active { scale: 1 !important; }
+}
