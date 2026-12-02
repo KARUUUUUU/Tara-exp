@@ -54,4 +54,5 @@ The screens were designed at phone scale, so on desktop the content is scaled up
 - **No backend yet.** Accounts and passwords live in the browser's localStorage, so this is for demos only.
 - **Placeholder content.** The Boracay Trip, Hotel in Malay, the five Explore places and James's profile use the real Figma content. The details of the other four events (prices, highlights, inclusions) and the place descriptions are placeholder copy. Event dates were moved to July 2027 so they're upcoming.
 - **No real map yet.** The map is the static Boracay image from Figma, with draggable pins. Swap in Leaflet or Google Maps when you need a real one.
-- **Windows Application Control.** This machine blocks rolldown's native `.node` binary, so `@rolldown/binding-wasm32-wasi` is installed as a dev dependency and Vite falls back to it automatically. You can remove it on machines without that policy.
+- **Windows Application Control.** Some Windows PCs block rolldown's native `.node` binary. On those machines, run `npm run setup:win` once after `npm install`. It installs `@rolldown/binding-wasm32-wasi` without saving it to the project, and Vite falls back to it automatically. Other machines, including Vercel, don't need it.
+- **Deploying.** `vercel.json` sends every route to `index.html`, so refreshing a page such as `/events/boracay-trip` works.
