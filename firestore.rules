@@ -3,9 +3,11 @@ rules_version = '2';
 // Tara data model
 //   users/{uid}                    public profile (anyone signed in can read)
 //   users/{uid}/private/account    email, phone, birthday, gender (owner only)
-//   users/{uid}/private/activity   starred, following, buddyRequests (owner only)
 //   events/{eventId}               events hosted by users
 //   joins/{eventId}_{uid}          "uid joined eventId" (public, so everyone sees who's going)
+//   interests/{eventId}_{uid}      "uid is interested in eventId" (public)
+//   follows/{from}_{to}            "from follows to" (public, feeds follower counts)
+//   buddyRequests/{from}_{to}      travel buddy request: pending (only the two people see it) → accepted (public)
 //   chats/{a}__{b}                 a two-person conversation, members sorted
 //   chats/{chatId}/messages/{id}   its messages
 // Seed events, places and demo people ship in src/data.ts and aren't stored here.
@@ -24,7 +26,7 @@ service cloud.firestore {
         && shortString(data().name, 80) && shortString(data().handle, 60);
 
       match /private/{doc} {
-        allow read, write: if isMe(uid) && doc in ['account', 'activity'];
+        allow read, write: if isMe(uid) && doc == 'account';
       }
     }
 
@@ -44,13 +46,56 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.hostId == request.auth.uid;
     }
 
-    match /joins/{joinId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
+    // joins and interests: "this person ↔ this event" links that only that person can add or remove
+    function validEventLink(id) {
+      return signedIn()
         && data().uid == request.auth.uid
+        && data().eventId is string
         && data().keys().hasOnly(['eventId', 'uid', 'at'])
-        && joinId == data().eventId + '_' + request.auth.uid;
+        && id == data().eventId + '_' + request.auth.uid;
+    }
+
+    match /joins/{id} {
+      allow read: if signedIn();
+      allow create: if validEventLink(id);
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /interests/{id} {
+      allow read: if signedIn();
+      allow create: if validEventLink(id);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // "from → to" links between two people, created by `from`
+    function validPersonLink(id) {
+      return signedIn()
+        && data().from == request.auth.uid
+        && shortString(data().to, 128)
+        && data().to != request.auth.uid
+        && id == request.auth.uid + '_' + data().to;
+    }
+
+    match /follows/{id} {
+      allow read: if signedIn();
+      allow create: if validPersonLink(id) && data().keys().hasOnly(['from', 'to', 'at']);
+      allow delete: if signedIn() && resource.data.from == request.auth.uid;
+    }
+
+    match /buddyRequests/{id} {
+      function involved() { return request.auth.uid in [resource.data.from, resource.data.to]; }
+      allow read: if signedIn() && (resource.data.status == 'accepted' || involved());
+      allow create: if validPersonLink(id)
+        && data().keys().hasOnly(['from', 'to', 'status', 'at'])
+        && data().status == 'pending';
+      // only the person who received it can accept it
+      allow update: if signedIn()
+        && resource.data.to == request.auth.uid
+        && resource.data.status == 'pending'
+        && data().status == 'accepted'
+        && data().diff(resource.data).affectedKeys().hasOnly(['status', 'at']);
+      // either person can withdraw, decline, or end the buddy link
+      allow delete: if signedIn() && involved();
     }
 
     match /chats/{chatId} {

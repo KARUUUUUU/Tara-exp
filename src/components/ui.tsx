@@ -64,9 +64,22 @@ export function Screen({ children, nav = false, footer, className = '', zoom = t
   )
 }
 
+const profileLabel = (requests: number) => (requests ? `Profile, ${requests} travel buddy request${requests > 1 ? 's' : ''}` : 'Profile')
+
+/** Count of pending travel buddy requests, pinned to the profile avatar in the nav. */
+function RequestBadge({ count }: { count: number }) {
+  if (!count) return null
+  return (
+    <span aria-hidden className="absolute -top-1 -right-1 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold leading-none ring-2 ring-white animate-pop">
+      {count > 9 ? '9+' : count}
+    </span>
+  )
+}
+
 /** Desktop header: replaces the bottom tab bar on wide screens. */
 function TopNav() {
-  const { me } = useStore()
+  const { me, incomingBuddyRequests } = useStore()
+  const requests = incomingBuddyRequests.length
   const link = ({ isActive }: { isActive: boolean }) =>
     `press-none relative flex items-center gap-2 h-16 text-[15px] font-medium after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full after:bg-brand after:transition-transform after:duration-300 ${isActive ? 'text-ink after:scale-x-100' : 'text-muted hover:text-ink after:scale-x-0'}`
   return (
@@ -85,8 +98,11 @@ function TopNav() {
             <span className="grid place-items-center size-7 rounded-full bg-white text-brand font-black text-[17px] transition-transform duration-300 group-hover:rotate-12">!</span>
             Host an event
           </NavLink>
-          <NavLink to="/profile" aria-label="Profile" className="press-deep">
-            {({ isActive }) => <img src={me?.avatar ?? '/img/avatars/me.jpg'} alt="" className={`size-10 rounded-full object-cover border-2 transition-colors ${isActive ? 'border-ink' : 'border-brand'}`} />}
+          <NavLink to="/profile" aria-label={profileLabel(requests)} className="press-deep relative">
+            {({ isActive }) => <>
+              <img src={me?.avatar ?? '/img/avatars/me.jpg'} alt="" className={`size-10 rounded-full object-cover border-2 transition-colors ${isActive ? 'border-ink' : 'border-brand'}`} />
+              <RequestBadge count={requests} />
+            </>}
           </NavLink>
         </div>
       </div>
@@ -95,7 +111,8 @@ function TopNav() {
 }
 
 export function BottomNav() {
-  const { me } = useStore()
+  const { me, incomingBuddyRequests } = useStore()
+  const requests = incomingBuddyRequests.length
   const { pathname } = useLocation()
   // Only celebrate the active tab when we actually switched tabs (not when coming back from a detail page).
   const [switched] = useState(() => lastPath !== null && lastPath !== pathname && TABS.includes(lastPath))
@@ -119,8 +136,11 @@ export function BottomNav() {
       <NavLink to="/messages" className={on} aria-label="Messages">
         {({ isActive }) => <img src="/img/icons/nav-messages.png" alt="" className={`w-[32px] ${icon(isActive)}`} />}
       </NavLink>
-      <NavLink to="/profile" className={on} aria-label="Profile">
-        {({ isActive }) => <img src={me?.avatar ?? '/img/avatars/me.jpg'} alt="" className={`size-9 rounded-full border-2 border-brand object-cover ${icon(isActive)}`} />}
+      <NavLink to="/profile" className={on} aria-label={profileLabel(requests)}>
+        {({ isActive }) => <span className={`relative ${icon(isActive)}`}>
+          <img src={me?.avatar ?? '/img/avatars/me.jpg'} alt="" className="size-9 rounded-full border-2 border-brand object-cover" />
+          <RequestBadge count={requests} />
+        </span>}
       </NavLink>
     </nav>
   )

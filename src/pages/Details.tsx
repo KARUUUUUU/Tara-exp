@@ -127,7 +127,7 @@ export function EventDetail() {
         </>
       )}
       <People title="Joiners" people={joiners} highlight={joinBump && joined ? me?.id : undefined} empty={mine ? 'No joiners yet. Share your event!' : 'Be the first to join!'} />
-      {(interested.length > 0 || e.interestedExtra > 0) && <People title="Interested" people={interested} extra={e.interestedExtra} />}
+      {(interested.length > 0 || e.interestedExtra > 0) && <People title="Interested" people={interested} extra={e.interestedExtra} highlight={starBump && starred ? me?.id : undefined} />}
     </>
   )
 

@@ -3,20 +3,25 @@ import {
   createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User as AuthUser,
 } from 'firebase/auth'
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc, writeBatch, type Timestamp,
+  collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, type Timestamp,
 } from 'firebase/firestore'
 import { auth, db } from './firebase'
 import { seedEvents, users as seedUsers, type TaraEvent, type User } from './data'
 
-/** App state backed by Firebase. Auth holds the session; Firestore holds profiles, hosted events, joins and
- *  activity (see firestore.rules for the data model). The seed content in data.ts is merged in on top. */
+/** App state backed by Firebase. Auth holds the session; Firestore holds profiles, hosted events and the
+ *  social links between people and events (see firestore.rules for the data model). The seed content in
+ *  data.ts is merged in on top. */
 
 export type Account = { id: string; email: string; firstName: string; lastName: string; phone: string; birthday: string; gender: string }
-type Activity = { starred: string[]; following: string[]; buddyRequests: string[] }
-type Join = { eventId: string; uid: string }
+/** A person→event link (joins, interests), stored at {eventId}_{uid}. */
+type EventLink = { eventId: string; uid: string }
+/** A person→person link, stored at {from}_{to}. */
+type Follow = { from: string; to: string }
+type BuddyRequest = { id: string; from: string; to: string; status: 'pending' | 'accepted' }
 type StoredEvent = Omit<TaraEvent, 'id' | 'postedDaysAgo'> & { createdAt: Timestamp | null }
 
-const noActivity: Activity = { starred: [], following: [], buddyRequests: [] }
+/** Where you stand with someone as travel buddies. */
+export type BuddyStatus = 'none' | 'sent' | 'received' | 'buddies'
 
 type Ctx = {
   /** false until Firebase has said whether someone is signed in */
@@ -25,11 +30,14 @@ type Ctx = {
   account: Account | null
   events: TaraEvent[]
   getEvent: (id: string) => TaraEvent | undefined
+  /** followers and travelBuddies include live counts */
   getUser: (id: string) => User | undefined
   isJoined: (id: string) => boolean
   isStarred: (id: string) => boolean
   isFollowing: (id: string) => boolean
-  hasRequestedBuddy: (id: string) => boolean
+  buddyStatus: (id: string) => BuddyStatus
+  /** people waiting for you to accept their travel buddy request, newest first */
+  incomingBuddyRequests: User[]
   hostedByMe: TaraEvent[]
   login: (email: string, password: string) => Promise<string | null>
   register: (a: Omit<Account, 'id'> & { password: string }) => Promise<string | null>
@@ -39,6 +47,8 @@ type Ctx = {
   toggleStar: (id: string) => void
   toggleFollow: (id: string) => void
   requestBuddy: (id: string) => void
+  cancelBuddyRequest: (id: string) => void
+  respondToBuddy: (id: string, accept: boolean) => void
   hostEvent: (e: Omit<TaraEvent, 'id' | 'hostId' | 'views' | 'postedDaysAgo' | 'joinerIds' | 'interestedIds' | 'interestedExtra'>) => string
 }
 
@@ -73,6 +83,10 @@ function useLive<T>(uid: string | null, initial: T, subscribe: (uid: string, set
 
 const logErr = (what: string) => (e: Error) => console.error(`Firestore ${what}:`, e)
 
+/** Every document of a collection, as plain data. */
+const watchAll = <T,>(name: string, set: (v: T[]) => void) =>
+  onSnapshot(collection(db, name), (snap) => set(snap.docs.map((d) => d.data() as T)), logErr(name))
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [authUser, setAuthUser] = useState<AuthUser | null | undefined>(undefined)
   useEffect(() => onAuthStateChanged(auth, setAuthUser), [])
@@ -88,9 +102,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const account = useLive<Account | null>(uid, null, (id, set) =>
     onSnapshot(doc(db, 'users', id, 'private', 'account'), (d) => set(d.exists() ? { ...(d.data() as Omit<Account, 'id'>), id } : null), logErr('account')))
 
-  const activity = useLive<Activity>(uid, noActivity, (id, set) =>
-    onSnapshot(doc(db, 'users', id, 'private', 'activity'), (d) => set({ ...noActivity, ...d.data() }), logErr('activity')))
-
   const hosted = useLive<TaraEvent[]>(uid, [], (_, set) =>
     onSnapshot(collection(db, 'events'), (snap) => {
       const list = snap.docs.map((d) => {
@@ -100,32 +111,82 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       set(list.sort((a, b) => b._t - a._t).map(({ _t, ...e }) => e))
     }, logErr('events')))
 
-  const joins = useLive<Join[]>(uid, [], (_, set) =>
-    onSnapshot(collection(db, 'joins'), (snap) => set(snap.docs.map((d) => d.data() as Join)), logErr('joins')))
+  const joins = useLive<EventLink[]>(uid, [], (_, set) => watchAll('joins', set))
+  const interests = useLive<EventLink[]>(uid, [], (_, set) => watchAll('interests', set))
+  const follows = useLive<Follow[]>(uid, [], (_, set) => watchAll('follows', set))
+
+  // Accepted buddy links are public (they feed everyone's Travel Buddies count); pending requests are only
+  // visible to the two people involved, so they're read with queries the rules allow.
+  const buddyRequests = useLive<BuddyRequest[]>(uid, [], (id, set) => {
+    const parts: Record<string, BuddyRequest[]> = {}
+    const listen = (key: string, q: ReturnType<typeof query>) => onSnapshot(q, (snap) => {
+      parts[key] = snap.docs.map((d) => ({ ...(d.data() as Omit<BuddyRequest, 'id'>), id: d.id }))
+      set([...new Map(Object.values(parts).flat().map((r) => [r.id, r])).values()])
+    }, logErr('buddy requests ' + key))
+    const col = collection(db, 'buddyRequests')
+    const subs = [
+      listen('accepted', query(col, where('status', '==', 'accepted'))),
+      listen('sent', query(col, where('from', '==', id))),
+      listen('received', query(col, where('to', '==', id))),
+    ]
+    return () => subs.forEach((u) => u())
+  })
 
   const value = useMemo<Ctx>(() => {
     const profile = uid ? profiles?.[uid] : undefined
     // Right after sign-up the profile doc may not have synced yet; fall back to the auth record.
-    const me: User | null = uid ? profile ?? {
+    const baseMe: User | null = uid ? profile ?? {
       id: uid, name: authUser?.displayName || authUser?.email?.split('@')[0] || 'Traveler', handle: uid.slice(0, 8),
       avatar: '/img/avatars/me.jpg', bio: ['✈️ New to Tara!'], travelBuddies: 0, followers: 0,
     } : null
 
-    const allUsers: Record<string, User> = { ...seedUsers, ...profiles, ...(me ? { [me.id]: me } : {}) }
-    const joinersOf = new Map<string, string[]>()
-    for (const j of joins) joinersOf.set(j.eventId, [...(joinersOf.get(j.eventId) ?? []), j.uid])
-    const withJoiners = (e: TaraEvent): TaraEvent => {
-      const extra = (joinersOf.get(e.id) ?? []).filter((x) => !e.joinerIds.includes(x))
-      return extra.length ? { ...e, joinerIds: [...e.joinerIds, ...extra] } : e
+    // Live counts on top of whatever base number the profile carries (demo people have made-up ones).
+    const followerCount = new Map<string, number>()
+    for (const f of follows) followerCount.set(f.to, (followerCount.get(f.to) ?? 0) + 1)
+    const buddiesOf = new Map<string, Set<string>>()
+    for (const r of buddyRequests) if (r.status === 'accepted') {
+      for (const [a, b] of [[r.from, r.to], [r.to, r.from]]) buddiesOf.set(a, (buddiesOf.get(a) ?? new Set()).add(b))
     }
-    const events = [...hosted, ...seedEvents].map(withJoiners)
-    const joinedIds = new Set(uid ? joins.filter((j) => j.uid === uid).map((j) => j.eventId) : [])
+    const withCounts = (u: User): User => ({
+      ...u,
+      followers: (u.followers ?? 0) + (followerCount.get(u.id) ?? 0),
+      travelBuddies: (u.travelBuddies ?? 0) + (buddiesOf.get(u.id)?.size ?? 0),
+    })
+    const allUsers: Record<string, User> = Object.fromEntries(
+      Object.values({ ...seedUsers, ...profiles, ...(baseMe ? { [baseMe.id]: baseMe } : {}) }).map((u) => [u.id, withCounts(u)]))
+    const me = baseMe && allUsers[baseMe.id]
 
-    const activityRef = () => doc(db, 'users', uid!, 'private', 'activity')
-    const toggleIn = (field: keyof Activity, id: string) => {
-      if (!uid) return
-      const on = activity[field].includes(id)
-      setDoc(activityRef(), { [field]: on ? arrayRemove(id) : arrayUnion(id) }, { merge: true }).catch(logErr(field))
+    const byEvent = (links: EventLink[]) => {
+      const m = new Map<string, string[]>()
+      for (const l of links) m.set(l.eventId, [...(m.get(l.eventId) ?? []), l.uid])
+      return m
+    }
+    const joinersOf = byEvent(joins), interestedOf = byEvent(interests)
+    const addUnique = (base: string[], extra: string[] = []) => {
+      const add = extra.filter((x) => !base.includes(x))
+      return add.length ? [...base, ...add] : base
+    }
+    const events = [...hosted, ...seedEvents].map((e) => ({
+      ...e,
+      joinerIds: addUnique(e.joinerIds, joinersOf.get(e.id)),
+      interestedIds: addUnique(e.interestedIds, interestedOf.get(e.id)),
+    }))
+    const mine = (links: EventLink[]) => new Set(uid ? links.filter((l) => l.uid === uid).map((l) => l.eventId) : [])
+    const joinedIds = mine(joins), starredIds = mine(interests)
+    const followingIds = new Set(follows.filter((f) => f.from === uid).map((f) => f.to))
+
+    const requestWith = (other: string) => buddyRequests.find((r) => (r.from === uid && r.to === other) || (r.from === other && r.to === uid))
+    const buddyStatus = (other: string): BuddyStatus => {
+      const r = requestWith(other)
+      if (!r) return 'none'
+      if (r.status === 'accepted') return 'buddies'
+      return r.from === uid ? 'sent' : 'received'
+    }
+
+    /** Add or remove the {key}_{uid}-style link document in `col`. */
+    const toggleLink = (col: string, id: string, on: boolean, data: Record<string, unknown>) => {
+      const ref = doc(db, col, id)
+      ;(on ? deleteDoc(ref) : setDoc(ref, { ...data, at: serverTimestamp() })).catch(logErr(col))
     }
 
     return {
@@ -134,9 +195,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       getEvent: (id) => events.find((x) => x.id === id),
       getUser: (id) => allUsers[id],
       isJoined: (id) => joinedIds.has(id),
-      isStarred: (id) => activity.starred.includes(id),
-      isFollowing: (id) => activity.following.includes(id),
-      hasRequestedBuddy: (id) => activity.buddyRequests.includes(id),
+      isStarred: (id) => starredIds.has(id),
+      isFollowing: (id) => followingIds.has(id),
+      buddyStatus,
+      incomingBuddyRequests: buddyRequests
+        .filter((r) => r.to === uid && r.status === 'pending')
+        .map((r) => allUsers[r.from]).filter((u): u is User => !!u),
       hostedByMe: uid ? events.filter((e) => e.hostId === uid) : [],
 
       login: async (email, password) => {
@@ -153,7 +217,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             createdAt: serverTimestamp(),
           })
           b.set(doc(db, 'users', user.uid, 'private', 'account'), { ...a, email: a.email.trim() })
-          b.set(doc(db, 'users', user.uid, 'private', 'activity'), noActivity)
           await b.commit()
           return null
         } catch (e) { return authMessage(e) }
@@ -163,14 +226,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       logout: () => signOut(auth),
 
-      toggleJoin: (id) => {
-        if (!uid) return
-        const ref = doc(db, 'joins', `${id}_${uid}`)
-        ;(joinedIds.has(id) ? deleteDoc(ref) : setDoc(ref, { eventId: id, uid, at: serverTimestamp() })).catch(logErr('join'))
+      toggleJoin: (id) => { if (uid) toggleLink('joins', `${id}_${uid}`, joinedIds.has(id), { eventId: id, uid }) },
+      toggleStar: (id) => { if (uid) toggleLink('interests', `${id}_${uid}`, starredIds.has(id), { eventId: id, uid }) },
+      toggleFollow: (id) => { if (uid && id !== uid) toggleLink('follows', `${uid}_${id}`, followingIds.has(id), { from: uid, to: id }) },
+
+      requestBuddy: (id) => {
+        if (!uid || id === uid || requestWith(id)) return
+        setDoc(doc(db, 'buddyRequests', `${uid}_${id}`), { from: uid, to: id, status: 'pending', at: serverTimestamp() }).catch(logErr('buddy request'))
       },
-      toggleStar: (id) => toggleIn('starred', id),
-      toggleFollow: (id) => toggleIn('following', id),
-      requestBuddy: (id) => { if (!activity.buddyRequests.includes(id)) toggleIn('buddyRequests', id) },
+      cancelBuddyRequest: (id) => {
+        const r = requestWith(id)
+        if (r) deleteDoc(doc(db, 'buddyRequests', r.id)).catch(logErr('cancel buddy request'))
+      },
+      respondToBuddy: (id, accept) => {
+        const r = requestWith(id)
+        if (!r || r.to !== uid || r.status !== 'pending') return
+        const ref = doc(db, 'buddyRequests', r.id)
+        ;(accept ? updateDoc(ref, { status: 'accepted', at: serverTimestamp() }) : deleteDoc(ref)).catch(logErr('buddy response'))
+      },
+
       hostEvent: (e) => {
         // Generate the id up front so the caller can navigate straight to the new event;
         // Firestore shows the pending write locally right away.
@@ -180,7 +254,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return ref.id
       },
     }
-  }, [authUser, uid, profiles, account, activity, hosted, joins])
+  }, [authUser, uid, profiles, account, hosted, joins, interests, follows, buddyRequests])
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

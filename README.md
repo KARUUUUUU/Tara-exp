@@ -24,9 +24,11 @@ To develop without touching the real project: `npx firebase-tools emulators:star
 |---|---|---|
 | `users/{uid}` | public profile (name, handle, avatar, bio) | any signed-in user / owner |
 | `users/{uid}/private/account` | email, phone, birthday, gender | owner only |
-| `users/{uid}/private/activity` | starred events, following, buddy requests | owner only |
 | `events/{id}` | events hosted by users (photos inline, ≤110 KB each) | any signed-in user / host |
 | `joins/{eventId}_{uid}` | who joined which event | any signed-in user / that user |
+| `interests/{eventId}_{uid}` | who marked which event as interested (the star) | any signed-in user / that user |
+| `follows/{from}_{to}` | who follows whom; drives follower counts | any signed-in user / the follower |
+| `buddyRequests/{from}_{to}` | travel buddy requests: `pending`, then `accepted`; drives Travel Buddies counts | pending: the two people only; accepted: any signed-in user. Only the receiver can accept; either person can delete (cancel, decline, or un-buddy) |
 | `chats/{a}__{b}` + `/messages` | two-person chats, live | members only |
 
 The rules in `firestore.rules` enforce this. The seed events, places and demo people in `src/data.ts` aren't stored in Firestore; the app merges them with live data.

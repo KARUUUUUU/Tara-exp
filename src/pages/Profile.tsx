@@ -7,19 +7,29 @@ import type { TaraEvent } from '../data'
 
 export function Profile({ self = false }: { self?: boolean }) {
   const { id = '' } = useParams()
-  const { me, getUser, events, isFollowing, toggleFollow, hasRequestedBuddy, requestBuddy, isJoined, logout } = useStore()
+  const { me, getUser, events, isFollowing, toggleFollow, buddyStatus, requestBuddy, cancelBuddyRequest, respondToBuddy, incomingBuddyRequests, isJoined, logout } = useStore()
   const nav = useNavigate()
   const [tab, setTab] = useState<'exp' | 'hosted'>('exp')
   const [toast, setToast] = useState<string | null>(null)
   const followBump = useBump(isFollowing(id))
-  const buddyBump = useBump(hasRequestedBuddy(id))
+  const buddy = buddyStatus(id)
+  const buddyBump = useBump(buddy === 'sent' || buddy === 'buddies')
 
   const user = self ? me : getUser(id)
   if (!user) return <Navigate to="/" replace />
   if (!self && me && user.id === me.id) return <Navigate to="/profile" replace />
 
+  const first = user.name.split(' ')[0]
   const following = isFollowing(user.id)
-  const requested = hasRequestedBuddy(user.id)
+  const onBuddy = () => {
+    if (buddy === 'none') { requestBuddy(user.id); setToast(`Travel buddy request sent to ${first}`) }
+    else if (buddy === 'sent') { cancelBuddyRequest(user.id); setToast('Request cancelled') }
+    else if (buddy === 'received') { respondToBuddy(user.id, true); setToast(`You and ${first} are now travel buddies!`) }
+    else setToast(`You and ${first} are travel buddies`)
+  }
+  const buddyLabel = { none: 'Request Travel Buddy', sent: 'Cancel travel buddy request', received: `Accept ${first}’s travel buddy request`, buddies: 'Travel buddies' }[buddy]
+  const buddyHint = buddy === 'none' ? 'Request Travel Buddy' : buddy === 'received' ? 'Wants to be your buddy!' : null
+  const buddyOn = buddy === 'sent' || buddy === 'buddies'
   const hosted = events.filter((e) => e.hostId === user.id)
   const joined = events.filter((e) => (self ? isJoined(e.id) : e.joinerIds.includes(user.id)))
   const expTiles: { src: string; to?: string }[] = [
@@ -47,7 +57,7 @@ export function Profile({ self = false }: { self?: boolean }) {
         <p className="mt-4 text-[11px] font-bold">@{user.handle}</p>
         <div className="mt-5 flex gap-12 text-center text-[11px]">
           <div><p className="font-bold">{user.travelBuddies ?? 0}</p><p>Travel Buddies</p></div>
-          <div><p className="font-bold">{(user.followers ?? 0) + (following ? 1 : 0)}</p><p>Followers</p></div>
+          <div><p className="font-bold">{user.followers ?? 0}</p><p>Followers</p></div>
         </div>
 
         {!self && (
@@ -56,18 +66,38 @@ export function Profile({ self = false }: { self?: boolean }) {
               className={`h-[38px] w-[150px] rounded-[6px] text-[11px] font-bold hover:brightness-105 ${following ? 'bg-white border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${followBump && following ? 'animate-ring' : ''}`}>
               <span className={`inline-block ${followBump ? 'animate-bounce-in' : ''}`}>{following ? 'Following ✓' : 'Follow'}</span>
             </button>
-            <button onClick={() => { requestBuddy(user.id); setToast(requested ? 'Request already sent' : `Travel buddy request sent to ${user.name.split(' ')[0]}`) }}
-              aria-label="Request Travel Buddy" className={`press-deep grid place-items-center size-[38px] rounded-[6px] ${requested ? 'bg-white border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${buddyBump ? 'animate-ring' : ''}`}>
-              <span key={buddyBump} className={buddyBump ? 'animate-pop' : ''}><Icon name={requested ? 'check' : 'buddy'} size={20} strokeWidth={2.4} /></span>
+            <button onClick={onBuddy} aria-label={buddyLabel} title={buddyLabel}
+              className={`press-deep grid place-items-center size-[38px] rounded-[6px] ${buddyOn ? 'bg-white border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${buddyBump ? 'animate-ring' : ''}`}>
+              <span key={buddyBump} className={buddyBump ? 'animate-pop' : ''}><Icon name={buddyOn ? 'check' : 'buddy'} size={20} strokeWidth={2.4} /></span>
             </button>
-            {!requested && (
-              <span className="absolute -right-[78px] -top-[22px] px-2.5 py-1 rounded-full bg-brand-dark text-[6.5px] font-medium shadow-pill whitespace-nowrap pointer-events-none animate-bounce-in [animation-delay:400ms]">Request Travel Buddy</span>
+            {buddyHint && (
+              <span key={buddyHint} className="absolute -right-[78px] -top-[22px] px-2.5 py-1 rounded-full bg-brand-dark text-[6.5px] font-medium shadow-pill whitespace-nowrap pointer-events-none animate-bounce-in [animation-delay:400ms]">{buddyHint}</span>
             )}
           </div>
         )}
 
         {user.bio && <div className="mt-4 text-center text-[11px] leading-snug">{user.bio.map((l) => <p key={l}>{l}</p>)}</div>}
       </div>
+
+      {self && incomingBuddyRequests.length > 0 && (
+        <section aria-label="Travel buddy requests" className="mt-5 mx-5 rounded-[10px] border border-brand bg-cream/60 animate-rise">
+          <h2 className="px-3 pt-2.5 pb-1 text-[11px] font-bold text-brand">Travel buddy requests · {incomingBuddyRequests.length}</h2>
+          <ul>
+            {incomingBuddyRequests.map((u) => (
+              <li key={u.id} className="flex items-center gap-2.5 px-3 py-2 border-t border-line first:border-t-0">
+                <Link to={`/users/${u.id}`} className="flex flex-1 min-w-0 items-center gap-2.5 hover:underline">
+                  <img src={u.avatar} alt="" className="size-8 rounded-full object-cover border border-brand" />
+                  <span className="text-[11px] font-medium truncate">{u.name}</span>
+                </Link>
+                <button onClick={() => { respondToBuddy(u.id, true); setToast(`You and ${u.name.split(' ')[0]} are now travel buddies!`) }}
+                  className="press-deep h-7 px-3 rounded-[6px] bg-brand-dark text-white text-[10px] font-bold hover:brightness-105">Accept</button>
+                <button onClick={() => { respondToBuddy(u.id, false); setToast('Request declined') }}
+                  className="press-deep h-7 px-3 rounded-[6px] border border-brand-dark text-brand-dark text-[10px] font-bold hover:bg-white">Decline</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div role="tablist" className="relative mt-5 grid grid-cols-2 text-[11px] border-b border-line">
         <span aria-hidden className={`absolute bottom-[-1px] left-0 w-1/2 h-0.5 bg-brand transition-[translate] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] ${tab === 'hosted' ? 'translate-x-full' : ''}`} />
