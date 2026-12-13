@@ -8,6 +8,29 @@ npm run dev      # http://localhost:5173
 npm run build    # type-check + production build into dist/
 ```
 
+## Firebase setup (one time)
+
+The app uses **Firebase Auth** (email/password) and **Cloud Firestore**. The free Spark plan is enough.
+
+**→ Follow [FIREBASE_SETUP.md](FIREBASE_SETUP.md)**: a click-by-click guide covering the project, sign-in, the database, security rules, `.env.local` and Vercel, plus troubleshooting.
+
+In short: create a Firebase project with a Web app, enable Email/Password sign-in, create a Firestore database, publish `firestore.rules`, and put the web app's config in `.env.local` (copied from `.env.example`) and in Vercel's environment variables.
+
+To develop without touching the real project: `npx firebase-tools emulators:start --project demo-tara` (needs Java).
+
+### Data model
+
+| Path | What | Who can read / write |
+|---|---|---|
+| `users/{uid}` | public profile (name, handle, avatar, bio) | any signed-in user / owner |
+| `users/{uid}/private/account` | email, phone, birthday, gender | owner only |
+| `users/{uid}/private/activity` | starred events, following, buddy requests | owner only |
+| `events/{id}` | events hosted by users (photos inline, ≤110 KB each) | any signed-in user / host |
+| `joins/{eventId}_{uid}` | who joined which event | any signed-in user / that user |
+| `chats/{a}__{b}` + `/messages` | two-person chats, live | members only |
+
+The rules in `firestore.rules` enforce this. The seed events, places and demo people in `src/data.ts` aren't stored in Firestore; the app merges them with live data.
+
 On a phone-sized window it fills the screen. On desktop it sits in a 390px phone frame.
 
 ## Screens
@@ -22,7 +45,7 @@ On a phone-sized window it fills the screen. On desktop it sits in a 390px phone
 | `/host` (and `/host?place=…` from a place) | Hosting Page, Hosting Page (Navigation Bar) |
 | `/users/:id` | Profile Page |
 | `/profile` | your own profile (joined/hosted events, log out) |
-| `/messages`, `/messages/:id` | *not in Figma*: a simple local inbox |
+| `/messages`, `/messages/:id` | *not in Figma*: inbox and chat, live via Firestore |
 
 The centre **!** button in the bottom nav opens the Hosting form.
 
@@ -44,14 +67,16 @@ The screens were designed at phone scale, so on desktop the content is scaled up
 - React 19 + TypeScript + Vite + Tailwind CSS v4 + React Router
 - `src/index.css`: design tokens taken from the Figma file (brand yellow `#EBB923`, cream `#F5F3E5`, greys, fonts)
 - `src/data.ts`: seed events, places and people
-- `src/store.tsx`: accounts and activity (join, interested, follow, buddy requests, hosted events), saved to **localStorage**. This is the only file to replace when a real backend arrives.
+- `src/firebase.ts`: Firebase app, Auth and Firestore (with an offline cache)
+- `src/store.tsx`: sign-in and app state (join, star, follow, buddy requests, hosted events), synced live from Firestore and exposed through `useStore()`
+- `src/chat.ts`: Firestore-backed conversations for the Messages screens
 - `src/components/`: shared UI (phone shell, bottom nav, search bar, carousel, calendar, icons)
 - `src/pages/`: one file per screen group
 - `public/img/`: images exported from the Figma file and resized for the web
 
 ## Notes
 
-- **No backend yet.** Accounts and passwords live in the browser's localStorage, so this is for demos only.
+- **Demo people aren't accounts.** Luna, James and the others from `src/data.ts` can't sign in; messaging them gets a canned reply that isn't saved. Messages between real accounts are live.
 - **Placeholder content.** The Boracay Trip, Hotel in Malay, the five Explore places and James's profile use the real Figma content. The details of the other four events (prices, highlights, inclusions) and the place descriptions are placeholder copy. Event dates were moved to July 2027 so they're upcoming.
 - **No real map yet.** The map is the static Boracay image from Figma, with draggable pins. Swap in Leaflet or Google Maps when you need a real one.
 - **Windows Application Control.** Some Windows PCs block rolldown's native `.node` binary. On those machines, run `npm run setup:win` once after `npm install`. It installs `@rolldown/binding-wasm32-wasi` without saving it to the project, and Vite falls back to it automatically. Other machines, including Vercel, don't need it.

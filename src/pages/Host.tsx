@@ -6,8 +6,9 @@ import { Icon } from '../components/Icon'
 import { useStore } from '../store'
 import { places, type Amenity } from '../data'
 
-/** Downscale an uploaded photo so it fits comfortably in localStorage. */
-function shrink(file: File, max = 900): Promise<string> {
+/** Downscale an uploaded photo to a JPEG data URL of at most ~110 KB, so up to 8 of them
+ *  fit in one Firestore event document (1 MiB limit). */
+function shrink(file: File, max = 900, budget = 110_000): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
     const img = new Image()
@@ -17,7 +18,10 @@ function shrink(file: File, max = 900): Promise<string> {
       c.width = Math.round(img.width * s); c.height = Math.round(img.height * s)
       c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
       URL.revokeObjectURL(url)
-      resolve(c.toDataURL('image/jpeg', 0.72))
+      let q = 0.72, out = c.toDataURL('image/jpeg', q)
+      while (out.length > budget && q > 0.35) out = c.toDataURL('image/jpeg', (q -= 0.08))
+      if (out.length > budget) return resolve(shrink(file, Math.round(max * 0.75), budget))
+      resolve(out)
     }
     img.onerror = reject
     img.src = url

@@ -37,19 +37,28 @@ function AuthFrame({ children }: { children: React.ReactNode }) {
 }
 
 export function Login() {
-  const { login } = useStore()
+  const { login, resetPassword } = useStore()
   const nav = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [help, setHelp] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const err = login(email, password)
+    setBusy(true)
+    const err = await login(email, password)
+    setBusy(false)
     if (err) { setError(err); setAttempt((n) => n + 1) }
     else nav('/', { replace: true })
+  }
+
+  const forgot = async () => {
+    if (!email.trim()) return setHelp('Type your email above, then tap “Forgot your Password?” again.')
+    const err = await resetPassword(email)
+    setHelp(err ?? `If ${email.trim()} has an account, a reset link is on its way.`)
   }
 
   return (
@@ -61,8 +70,8 @@ export function Login() {
           <Field type="password" placeholder="Password" autoComplete="current-password" required value={password} onChange={(e) => { setPassword(e.target.value); setError(null) }} />
         </div>
         {error && <p role="alert" className="mt-3 text-[11px] text-red-600 text-center animate-fade-in">{error}</p>}
-        <PrimaryButton type="submit" className="mt-[38px]">Login</PrimaryButton>
-        <button type="button" onClick={() => setHelp('Password reset links aren’t wired up yet in this prototype.')} className="mt-2 text-[11px] text-brand">Forgot your Password?</button>
+        <PrimaryButton type="submit" disabled={busy} className="mt-[38px]">{busy ? 'Logging in…' : 'Login'}</PrimaryButton>
+        <button type="button" onClick={forgot} className="mt-2 text-[11px] text-brand">Forgot your Password?</button>
         <div className="my-[28px] -mx-[42px] flex items-center gap-3 text-[9px] text-brand"><span className="flex-1 h-px bg-line" />or<span className="flex-1 h-px bg-line" /></div>
         <Link to="/register" className="h-9 grid place-items-center rounded-[6px] border border-brand text-brand font-bold tracking-[.12em] text-[14px]">SIGN UP</Link>
         {help && <p key={help} className="mt-4 text-[11px] text-muted text-center animate-rise">{help}</p>}
@@ -79,19 +88,22 @@ export function Register() {
   const nav = useNavigate()
   const [f, setF] = useState({ firstName: '', lastName: '', phone: '', email: '', password: '', month: '6', day: '8', year: String(YEARS[0]), gender: 'Male', custom: '' })
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setError(null) }
   const daysIn = new Date(+f.year, +f.month + 1, 0).getDate()
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (f.password.length < 6) return setError('Password must be at least 6 characters.')
     if (!/^9\d{9}$/.test(f.phone.replace(/\D/g, ''))) return setError('Enter a 10-digit PH mobile number, e.g. 9171234567.')
-    const err = register({
+    setBusy(true)
+    const err = await register({
       firstName: f.firstName.trim(), lastName: f.lastName.trim(), email: f.email, password: f.password,
       phone: '+63' + f.phone.replace(/\D/g, ''),
       birthday: `${f.year}-${String(+f.month + 1).padStart(2, '0')}-${String(Math.min(+f.day, daysIn)).padStart(2, '0')}`,
       gender: f.gender === 'Custom' ? f.custom || 'Custom' : f.gender,
     })
+    setBusy(false)
     if (err) setError(err)
     else nav('/', { replace: true })
   }
@@ -141,7 +153,7 @@ export function Register() {
 
         <p className="mt-5 text-[6.5px] leading-snug text-muted">By clicking Sign up, you agree to our Privacy Policy, Terms and Services. You may receive SMS Notifications from us and can opt out any time.</p>
         {error && <p role="alert" key={error} className="mt-2 text-[11px] text-red-600 text-center animate-shake">{error}</p>}
-        <PrimaryButton type="submit" className="mt-3">Sign Up</PrimaryButton>
+        <PrimaryButton type="submit" disabled={busy} className="mt-3">{busy ? 'Creating account…' : 'Sign Up'}</PrimaryButton>
         <Link to="/login" className="mt-3 text-center text-[11px] text-brand">Already have an account? Log in</Link>
       </form>
     </AuthFrame>

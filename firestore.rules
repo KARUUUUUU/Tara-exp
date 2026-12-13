@@ -1,0 +1,80 @@
+rules_version = '2';
+
+// Tara data model
+//   users/{uid}                    public profile (anyone signed in can read)
+//   users/{uid}/private/account    email, phone, birthday, gender (owner only)
+//   users/{uid}/private/activity   starred, following, buddyRequests (owner only)
+//   events/{eventId}               events hosted by users
+//   joins/{eventId}_{uid}          "uid joined eventId" (public, so everyone sees who's going)
+//   chats/{a}__{b}                 a two-person conversation, members sorted
+//   chats/{chatId}/messages/{id}   its messages
+// Seed events, places and demo people ship in src/data.ts and aren't stored here.
+
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function isMe(uid) { return signedIn() && request.auth.uid == uid; }
+    function data() { return request.resource.data; }
+    function shortString(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update: if isMe(uid)
+        && data().keys().hasOnly(['name', 'handle', 'avatar', 'bio', 'tagline', 'travelBuddies', 'followers', 'createdAt'])
+        && shortString(data().name, 80) && shortString(data().handle, 60);
+
+      match /private/{doc} {
+        allow read, write: if isMe(uid) && doc in ['account', 'activity'];
+      }
+    }
+
+    match /events/{eventId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && data().hostId == request.auth.uid
+        && shortString(data().title, 120)
+        && shortString(data().location, 200)
+        && data().price is number && data().price > 0
+        && data().images is list && data().images.size() >= 1 && data().images.size() <= 8
+        && data().views == 0
+        && data().createdAt == request.time;
+      allow update: if signedIn() && resource.data.hostId == request.auth.uid
+        && data().hostId == resource.data.hostId
+        && data().createdAt == resource.data.createdAt;
+      allow delete: if signedIn() && resource.data.hostId == request.auth.uid;
+    }
+
+    match /joins/{joinId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && data().uid == request.auth.uid
+        && data().keys().hasOnly(['eventId', 'uid', 'at'])
+        && joinId == data().eventId + '_' + request.auth.uid;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /chats/{chatId} {
+      function members() { return data().members; }
+      function isMember() { return signedIn() && request.auth.uid in get(/databases/$(db)/documents/chats/$(chatId)).data.members; }
+      // getAfter: the first message is written in the same batch that creates the chat
+      function willBeMember() { return signedIn() && request.auth.uid in getAfter(/databases/$(db)/documents/chats/$(chatId)).data.members; }
+
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn()
+        && members() is list && members().size() == 2
+        && request.auth.uid in members()
+        && members()[0] < members()[1]
+        && chatId == members()[0] + '__' + members()[1];
+      allow update: if signedIn() && request.auth.uid in resource.data.members
+        && data().members == resource.data.members;
+
+      match /messages/{msgId} {
+        allow read: if isMember();
+        allow create: if willBeMember()
+          && data().from == request.auth.uid
+          && shortString(data().text, 2000)
+          && data().at == request.time;
+      }
+    }
+  }
+}

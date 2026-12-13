@@ -36,7 +36,7 @@ export function Profile({ self = false }: { self?: boolean }) {
         {self ? <span className="size-[30px]" /> : <BackButton className="!bg-cream !shadow-none" />}
         <h1 className="text-[12px] font-bold text-center">{user.name}</h1>
         {self ? (
-          <button onClick={() => { logout(); nav('/login', { replace: true }) }} aria-label="Log out" className="grid place-items-center size-[30px] text-brand"><Icon name="logout" size={22} /></button>
+          <button onClick={() => logout().then(() => nav('/login', { replace: true }))} aria-label="Log out" className="grid place-items-center size-[30px] text-brand"><Icon name="logout" size={22} /></button>
         ) : (
           <Link to={`/messages/${user.id}`} aria-label={`Message ${user.name}`} className="text-brand"><Icon name="chat" size={30} /></Link>
         )}
