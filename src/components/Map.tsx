@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl,
-  type ExpressionSpecification, type LayerSpecification, type LightSpecification, type MapOptions, type SkySpecification, type StyleSpecification,
+  type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type LightSpecification, type MapOptions, type SkySpecification, type StyleSpecification,
 } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // MapLibre decodes tiles in a web worker loaded from its own file; let Vite serve and fingerprint it.
@@ -196,10 +196,10 @@ function taraStyle(from: StyleSpecification, dark: boolean, at: LatLng): StyleSp
       if (l.type === 'fill' && 'fill-pattern' in l.paint) l.paint['fill-opacity'] = 0.15
     }
     if (l.id === 'building-3d') {
-      const [a, b, c, d] = BUILDINGS[dark ? 'dark' : 'light']
-      // warm, a shade darker with height; vertical gradient darkens the base like a soft ground shadow
-      l.paint['fill-extrusion-color'] = ['interpolate', ['linear'], height, 0, a, 15, b, 40, c, 100, d]
-      l.paint['fill-extrusion-opacity'] = 0.95
+      // walls with windows (lit at random in dark mode); the vertical gradient darkens the base like a soft ground shadow
+      delete l.paint['fill-extrusion-color']
+      l.paint['fill-extrusion-pattern'] = dark ? 'tara-windows-dark' : 'tara-windows'
+      l.paint['fill-extrusion-opacity'] = 1
       l.paint['fill-extrusion-vertical-gradient'] = true
     }
     if (l.id === 'building') l.paint['fill-color'] = dark ? '#2a2720' : '#ece2cc'
@@ -220,17 +220,135 @@ function taraStyle(from: StyleSpecification, dark: boolean, at: LatLng): StyleSp
       ? { 'hillshade-exaggeration': 0.45, 'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': 'rgba(255, 240, 210, 0.12)' }
       : { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#5a4a20' },
   }
+  // The window texture would also cover rooftops, so each building gets a thin plain roof on top:
+  // warm, a shade darker on taller buildings.
+  const [a, b, c, d] = BUILDINGS[dark ? 'dark' : 'light']
+  const roofs: LayerSpecification = {
+    id: 'building-roof', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
+    filter: ['!', ['has', 'hide_3d']],
+    paint: {
+      'fill-extrusion-color': ['interpolate', ['linear'], height, 0, a, 15, b, 40, c, 100, d],
+      'fill-extrusion-base': height,
+      'fill-extrusion-height': ['+', height, 0.4],
+      'fill-extrusion-vertical-gradient': false,
+    },
+  }
+  // Individual trees: sprites standing in woods and parks near where you're looking
+  // (positions are filled in by updateTrees; the map data has areas, not single trees).
+  const treeSprites: LayerSpecification = {
+    id: 'tree-sprites', type: 'symbol', source: 'tara-tree-points', minzoom: 15,
+    layout: {
+      'icon-image': dark ? 'tara-tree-dark' : 'tara-tree', 'icon-anchor': 'bottom',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 15, ['*', 0.45, ['get', 's']], 17, ['*', 0.9, ['get', 's']], 19, ['*', 1.6, ['get', 's']]],
+      'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'viewport', 'symbol-z-order': 'viewport-y',
+    },
+    paint: { 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 15.6, 1] },
+  }
+  const extra: Record<string, LayerSpecification[]> = { tree: [trees], hill: [hillshade], b3d: [roofs] }
+  const roadClasses = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']
+  if (dark) {
+    // Street lights: a warm glow along streets, and pools of light spaced along them up close.
+    extra.glow = [{
+      id: 'street-glow', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', minzoom: 12,
+      filter: ['match', ['get', 'class'], roadClasses, true, false],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#ffb24d',
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0, 14, 0.22, 17, 0.3],
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 3, 18, 110],
+        'line-blur': ['interpolate', ['exponential', 2], ['zoom'], 12, 3, 18, 90],
+      },
+    }, {
+      id: 'street-lamps', type: 'symbol', source: 'openmaptiles', 'source-layer': 'transportation', minzoom: 15,
+      filter: ['match', ['get', 'class'], roadClasses.slice(1), true, false],
+      layout: {
+        'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 15, 40, 18, 90],
+        'icon-image': 'tara-lamp', 'icon-size': ['interpolate', ['exponential', 2], ['zoom'], 15, 0.35, 18, 2.2],
+        'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-pitch-alignment': 'map', 'icon-rotation-alignment': 'map',
+      },
+      paint: { 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 15.5, 0.9] },
+    }]
+  }
   const indexOf = (match: (l: LayerSpecification) => boolean) => { const i = layers.findIndex(match); return i < 0 ? layers.length : i }
-  layers.splice(indexOf((l) => l.id === 'building'), 0, trees)
-  layers.splice(indexOf((l) => l.type === 'symbol'), 0, hillshade)
+  // hill shading goes under the roads; forests, street lights and trees under the buildings
+  layers.splice(indexOf((l) => (l as { 'source-layer'?: string })['source-layer'] === 'transportation'), 0, ...extra.hill)
+  layers.splice(indexOf((l) => l.id === 'building'), 0, ...extra.tree, ...(extra.glow ?? []))
+  layers.splice(indexOf((l) => l.id === 'building-3d'), 0, treeSprites)
+  layers.splice(indexOf((l) => l.id === 'building-3d') + 1, 0, ...extra.b3d)
 
   const dem = { type: 'raster-dem' as const, tiles: [TERRAIN_TILES], tileSize: 256, maxzoom: 14, encoding: 'terrarium' as const }
   const { light, sky } = sunLook(at, dark)
   return {
     ...s, layers, light, sky,
-    sources: { ...s.sources, terrain: { ...dem, attribution: TERRAIN_CREDIT }, hillshade: dem }, // hillshade gets its own copy, as MapLibre recommends
+    sources: {
+      ...s.sources, terrain: { ...dem, attribution: TERRAIN_CREDIT }, hillshade: dem, // hillshade gets its own copy, as MapLibre recommends
+      'tara-tree-points': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
+    },
     terrain: { source: 'terrain', exaggeration: 1.5 },
   }
+}
+
+const canvas = (w: number, h: number) => {
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  return c.getContext('2d')!
+}
+
+/** Seeded random, so textures come out the same every time. */
+const seeded = (seed: number) => () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646 }
+
+/** A wall with a grid of windows: glass in light mode; a random mix of lit and dark windows at night. */
+function windowTexture(dark: boolean) {
+  // 128px at pixel ratio 2: windows about twice the size of a 64px tile, with 16 different ones before it repeats
+  const size = 128, rows = 4, cols = 4, g = canvas(size, size), rand = seeded(dark ? 7 : 3)
+  g.fillStyle = dark ? '#3b362d' : '#efe3c9'
+  g.fillRect(0, 0, size, size)
+  const cw = size / cols, rh = size / rows
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const x = c * cw + cw * 0.22, y = r * rh + rh * 0.2, w = cw * 0.56, h = rh * 0.55
+    if (dark) {
+      const lit = rand() < 0.42
+      g.fillStyle = lit ? (rand() < 0.5 ? '#ffd27a' : '#ffe6a8') : '#1c1a16'
+      g.fillRect(x, y, w, h)
+      if (lit) { g.fillStyle = 'rgba(255, 190, 90, .25)'; g.fillRect(x - 2, y - 2, w + 4, h + 4) }
+    } else {
+      g.fillStyle = '#9fb4c4'
+      g.fillRect(x, y, w, h)
+      g.fillStyle = 'rgba(255, 255, 255, .45)' // a little sky reflection
+      g.fillRect(x, y, w * 0.4, h * 0.45)
+    }
+  }
+  return g.getImageData(0, 0, size, size)
+}
+
+/** A soft round pool of warm light, for street lamps. */
+function lampGlow() {
+  const size = 64, g = canvas(size, size)
+  const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+  grad.addColorStop(0, 'rgba(255, 244, 214, 1)')
+  grad.addColorStop(0.12, 'rgba(255, 214, 140, .95)')
+  grad.addColorStop(0.4, 'rgba(255, 178, 77, .35)')
+  grad.addColorStop(1, 'rgba(255, 160, 60, 0)')
+  g.fillStyle = grad
+  g.fillRect(0, 0, size, size)
+  return g.getImageData(0, 0, size, size)
+}
+
+/** One little tree: trunk, a round layered crown lit from the top-left, and a shadow at its foot. */
+function treeSprite(dark: boolean) {
+  const w = 40, h = 56, g = canvas(w, h)
+  const [lightTop, crownEdge, trunk] = dark ? ['#5f8a4c', '#22381c', '#3a2a1c'] : ['#9ed27a', '#3f7a30', '#7a5a3a']
+  g.fillStyle = 'rgba(0, 0, 0, .25)'
+  g.beginPath(); g.ellipse(w / 2, h - 4, 11, 3.5, 0, 0, Math.PI * 2); g.fill()
+  g.fillStyle = trunk
+  g.fillRect(w / 2 - 2.5, h - 22, 5, 19)
+  for (const [x, y, r] of [[w / 2 - 7, 26, 11], [w / 2 + 7, 27, 10], [w / 2, 17, 13]]) {
+    const fill = g.createRadialGradient(x - r / 3, y - r / 3, r / 6, x, y, r)
+    fill.addColorStop(0, lightTop); fill.addColorStop(1, crownEdge)
+    g.fillStyle = fill
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill()
+  }
+  return g.getImageData(0, 0, w, h)
 }
 
 /** A seamless tile of little round treetops, lit from the top-left, drawn in the browser. */
@@ -257,6 +375,76 @@ function treeTexture(dark: boolean) {
     }
   }
   return g.getImageData(0, 0, size, size)
+}
+
+// ---- Individual trees ------------------------------------------------------
+
+type Ring = number[][]
+
+function inRing(x: number, y: number, ring: Ring) {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j]
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+  }
+  return inside
+}
+const inPolygon = (x: number, y: number, rings: Ring[]) => inRing(x, y, rings[0]) && !rings.slice(1).some((hole) => inRing(x, y, hole))
+
+/** Same answer for the same cell every time, so trees don't jump when you pan. */
+const cellRandom = (i: number, j: number, k: number) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v) }
+
+const MAX_TREES = 3000
+const lastTrees = new WeakMap<MapLibre, string>()
+
+/**
+ * Plant trees in the woods and parks around the middle of the view: one per cell of a fixed
+ * world grid, nudged a little at random and with some cells left empty so it looks natural.
+ */
+function updateTrees(map: MapLibre, force = false) {
+  const source = map.getSource('tara-tree-points') as GeoJSONSource | undefined
+  if (!source) return
+  const z = map.getZoom()
+  const step = z >= 18 ? 0.00007 : z >= 17 ? 0.0001 : z >= 16 ? 0.00016 : 0.00026 // degrees; roughly 8–30 m
+  const c = map.getCenter(), b = map.getBounds()
+  // only near the middle: far-off trees would be specks anyway, and this keeps the count down
+  const reach = 0.004 * 2 ** (16 - z)
+  const box = { w: Math.max(b.getWest(), c.lng - reach), e: Math.min(b.getEast(), c.lng + reach), s: Math.max(b.getSouth(), c.lat - reach), n: Math.min(b.getNorth(), c.lat + reach) }
+  const key = z < 15 ? 'off' : [step, Math.round(box.w / step), Math.round(box.s / step), Math.round(box.e / step), Math.round(box.n / step)].join(':')
+  if (!force && lastTrees.get(map) === key) return
+  lastTrees.set(map, key)
+  if (z < 15) { source.setData({ type: 'FeatureCollection', features: [] }); return }
+
+  const areas = [
+    ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'landcover', filter: ['==', ['get', 'class'], 'wood'] }),
+    // town parks only: nature reserves can include sea and beaches
+    ...map.querySourceFeatures('openmaptiles', { sourceLayer: 'park', filter: ['==', ['get', 'class'], 'park'] }),
+  ]
+  const planted = new Set<string>()
+  const features: { type: 'Feature'; properties: { s: number }; geometry: { type: 'Point'; coordinates: number[] } }[] = []
+  let tries = 0
+  for (const area of areas) {
+    const g = area.geometry
+    const polygons = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []
+    for (const rings of polygons) {
+      let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity
+      for (const [x, y] of rings[0]) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y) }
+      w = Math.max(w, box.w); e = Math.min(e, box.e); s = Math.max(s, box.s); n = Math.min(n, box.n)
+      if (w > e || s > n) continue
+      for (let i = Math.floor(w / step); i <= Math.ceil(e / step); i++) {
+        for (let j = Math.floor(s / step); j <= Math.ceil(n / step); j++) {
+          if (features.length >= MAX_TREES || ++tries > 120_000) break
+          const id = `${i}:${j}`
+          if (planted.has(id) || cellRandom(i, j, 3) < 0.22) continue // leave some gaps
+          const x = (i + 0.1 + 0.8 * cellRandom(i, j, 1)) * step, y = (j + 0.1 + 0.8 * cellRandom(i, j, 2)) * step
+          if (!inPolygon(x, y, rings)) continue
+          planted.add(id)
+          features.push({ type: 'Feature', properties: { s: 0.75 + 0.5 * cellRandom(i, j, 4) }, geometry: { type: 'Point', coordinates: [x, y] } })
+        }
+      }
+    }
+  }
+  source.setData({ type: 'FeatureCollection', features })
 }
 
 // ---- MapLibre hook ---------------------------------------------------------
@@ -297,12 +485,20 @@ function useMapLibre(el: React.RefObject<HTMLDivElement | null>, options: Omit<M
       // its sprite doesn't have, which we draw as nothing instead of warning.
       mm.setMissingStyleImageResolver((id) => {
         if (mm.hasImage(id)) return
-        if (id === 'tara-trees' || id === 'tara-trees-dark') mm.addImage(id, treeTexture(id.endsWith('dark')), { pixelRatio: 2 })
+        const dark = id.endsWith('-dark')
+        const made = id.startsWith('tara-trees') ? treeTexture(dark)
+          : id.startsWith('tara-windows') ? windowTexture(dark)
+          : id.startsWith('tara-tree') ? treeSprite(dark)
+          : id === 'tara-lamp' ? lampGlow()
+          : null
+        if (made) mm.addImage(id, made, { pixelRatio: 2 })
         else mm.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) })
       })
       mm.on('load', () => {
         sunTimer = setInterval(() => applySun(mm, darkRef.current), 10 * 60_000) // follow the sun while the page is open
         mm.on('moveend', () => applySun(mm, darkRef.current)) // and when flying somewhere else
+        // trees once the tiles around the new view have loaded
+        mm.on('idle', () => updateTrees(mm))
         setStatus('ready')
       })
       mm.on('error', (e) => console.warn('map:', e.error?.message ?? e))
@@ -318,7 +514,10 @@ function useMapLibre(el: React.RefObject<HTMLDivElement | null>, options: Omit<M
     darkRef.current = dark
     if (!map) return
     const c = map.getCenter()
-    baseStyle().then((style) => map.setStyle(taraStyle(style, dark, { lat: c.lat, lng: c.lng }), { diff: true })).catch(console.error)
+    baseStyle().then((style) => {
+      map.setStyle(taraStyle(style, dark, { lat: c.lat, lng: c.lng }), { diff: true })
+      map.once('idle', () => updateTrees(map, true)) // the new style starts with no trees
+    }).catch(console.error)
   }, [map, dark])
 
   return { map, status }
