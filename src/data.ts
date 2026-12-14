@@ -16,6 +16,9 @@ export type User = {
   experiences?: string[]
 }
 
+/** A point on the real map (WGS84 degrees). */
+export type LatLng = { lat: number; lng: number }
+
 export type Highlight = { icon: IconName; title: string; text: string }
 export type Amenity = { icon: IconName; label: string }
 
@@ -39,6 +42,8 @@ export type TaraEvent = {
   interestedExtra: number
   maxGroup: number | null
   placeId?: string
+  /** where the trip happens, pinned on the map */
+  coords?: LatLng
 }
 
 export type Place = {
@@ -56,6 +61,7 @@ export type Place = {
   amenities: Amenity[]
   /** pin position on the 1386×918 map image, in image pixels */
   pin: { x: number; y: number }
+  coords: LatLng
 }
 
 export type IconName =
@@ -108,7 +114,7 @@ const interested = ['alan', 'joyce', 'lillie', 'meghan', 'teresa', 'sheila', 'so
 
 export const seedEvents: TaraEvent[] = [
   {
-    id: 'boracay-trip', title: 'Boracay Trip', location: 'White Beach, Boracay', region: 'Aklan',
+    id: 'boracay-trip', coords: { lat: 11.958, lng: 121.925 }, title: 'Boracay Trip', location: 'White Beach, Boracay', region: 'Aklan',
     start: '2027-07-13', end: '2027-07-15', price: 13500, views: 580, postedDaysAgo: 1, hostId: 'luna',
     images: boracay, placeId: 'hotel-malay', maxGroup: 12,
     description: 'Escape to Paradise! Join us for an unforgettable adventure in Boracay. Experience the crystal-clear waters, stunning sunsets, and vibrant nightlife. Book your spot now and make memories that will last a lifetime!\n\n#BoracayTrip #BeachGetaway #ParadiseFound',
@@ -120,7 +126,7 @@ export const seedEvents: TaraEvent[] = [
     inclusions: commonInclusions, joinerIds: joiners, interestedIds: interested, interestedExtra: 25,
   },
   {
-    id: 'chocolate-hills', title: 'Chocolately Adventure', location: 'Chocolate Hills, Bohol', region: 'Bohol',
+    id: 'chocolate-hills', coords: { lat: 9.8297, lng: 124.1397 }, title: 'Chocolately Adventure', location: 'Chocolate Hills, Bohol', region: 'Bohol',
     start: '2027-07-19', end: '2027-07-21', price: 8500, views: 265, postedDaysAgo: 4, hostId: 'andrew',
     images: range('events/chocolate', 4), maxGroup: 8,
     description: 'Three days around the Chocolate Hills: sunrise at the viewing deck, ATV rides through the hills, a Loboc river cruise and a stop to meet the tarsiers.\n\n#Bohol #ChocolateHills',
@@ -132,7 +138,7 @@ export const seedEvents: TaraEvent[] = [
     inclusions: commonInclusions.slice(3), joinerIds: ['tyrone', 'kathryn', 'doug'], interestedIds: ['joyce', 'sophie'], interestedExtra: 8,
   },
   {
-    id: 'underground-river', title: 'Underground River Cave Tour', location: 'Puerto Princesa, Palawan', region: 'Palawan',
+    id: 'underground-river', coords: { lat: 10.1925, lng: 118.9264 }, title: 'Underground River Cave Tour', location: 'Puerto Princesa, Palawan', region: 'Palawan',
     start: '2027-07-20', end: '2027-07-21', price: 6800, views: 892, postedDaysAgo: 5, hostId: 'natalie',
     images: range('events/puerto', 5), maxGroup: 10,
     description: 'Paddle into one of the New 7 Wonders of Nature. We will boat through the Puerto Princesa Subterranean River, then spend the afternoon on Honda Bay.\n\n#Palawan #UndergroundRiver',
@@ -144,7 +150,7 @@ export const seedEvents: TaraEvent[] = [
     inclusions: commonInclusions.slice(2), joinerIds: ['anastasia', 'meredith', 'sherman', 'doug'], interestedIds: ['alan', 'teresa', 'lillie'], interestedExtra: 14,
   },
   {
-    id: 'siargao-hopping', title: 'Siargao Island Hopping', location: 'Siargao, Surigao del Norte', region: 'Surigao del Norte',
+    id: 'siargao-hopping', coords: { lat: 9.7836, lng: 126.1592 }, title: 'Siargao Island Hopping', location: 'Siargao, Surigao del Norte', region: 'Surigao del Norte',
     start: '2027-07-28', end: '2027-07-31', price: 11200, views: 485, postedDaysAgo: 7, hostId: 'ariana',
     images: range('events/siargao', 5), maxGroup: 6,
     description: 'Naked Island, Daku and Guyam in a day, a surf lesson at Cloud 9 and slow evenings in General Luna.\n\n#Siargao #IslandLife',
@@ -156,7 +162,7 @@ export const seedEvents: TaraEvent[] = [
     inclusions: commonInclusions, joinerIds: ['james', 'kathryn', 'tyrone'], interestedIds: ['meghan', 'sheila'], interestedExtra: 6,
   },
   {
-    id: 'kawasan-falls', title: 'Kawasan Falls Swimming', location: 'Kawasan Falls, Cebu', region: 'Cebu',
+    id: 'kawasan-falls', coords: { lat: 9.8048, lng: 123.3744 }, title: 'Kawasan Falls Swimming', location: 'Kawasan Falls, Cebu', region: 'Cebu',
     start: '2027-07-18', end: '2027-07-21', price: 4500, views: 795, postedDaysAgo: 7, hostId: 'lydia',
     images: range('events/kawasan', 5), maxGroup: null,
     description: 'Canyoneering down to the turquoise pools of Kawasan Falls, then sardine-run snorkeling in Moalboal.\n\n#Cebu #KawasanFalls',
@@ -179,7 +185,7 @@ export const places: Place[] = [
       { icon: 'desk', label: '24/7 Front Desk Service' }, { icon: 'ac', label: 'Air-conditioned Rooms' }, { icon: 'wifi', label: 'Free Wi-Fi' },
       { icon: 'coffee', label: 'Daily Continental Breakfast' },
     ],
-    pin: { x: 352, y: 200 },
+    pin: { x: 352, y: 200 }, coords: { lat: 11.9631, lng: 121.925 },
   },
   {
     id: 'prisma', name: 'Prisma', subtitle: 'Cocktail bar in Station 2, Boracay', address: 'Station 2, Main Road Boracay',
@@ -189,28 +195,28 @@ export const places: Place[] = [
       { icon: 'cocktail', label: 'Signature Cocktails' }, { icon: 'music', label: 'Live DJ on Weekends' },
       { icon: 'ac', label: 'Air-conditioned Lounge' }, { icon: 'wifi', label: 'Free Wi-Fi' },
     ],
-    pin: { x: 306, y: 408 },
+    pin: { x: 306, y: 408 }, coords: { lat: 11.9585, lng: 121.9268 },
   },
   {
     id: 'secret-beach', name: 'Secret Beach', subtitle: 'Hidden cove in Malay, Aklan', address: 'Malay, Aklan',
     priceMin: 500, priceMax: 1500, perPax: 500, rating: 4.0, hours: 'Day and Night', images: range('places/secret', 5),
     description: 'A quiet cove tucked behind the rocks, reachable on foot at low tide. Clear water, rock arches and almost nobody around.',
     amenities: [{ icon: 'waves', label: 'Snorkeling Spot' }, { icon: 'camera', label: 'Photo Spots' }, { icon: 'sun', label: 'Sunset Views' }],
-    pin: { x: 1127, y: 431 },
+    pin: { x: 1127, y: 431 }, coords: { lat: 11.979, lng: 121.9137 },
   },
   {
     id: 'cagban-beach', name: 'Cagban Beach', subtitle: 'Beach by the jetty port, Malay, Aklan', address: 'Malay, Aklan',
     priceMin: 500, priceMax: 1500, perPax: 500, rating: 4.2, hours: 'Day and Night', images: range('places/cagban', 5),
     description: 'The first beach you see when you arrive. Calm water, outrigger boats and some of the best sunsets on the island.',
     amenities: [{ icon: 'boat', label: 'Boat Rentals' }, { icon: 'sun', label: 'Sunset Views' }, { icon: 'umbrella', label: 'Beach Loungers' }],
-    pin: { x: 490, y: 871 },
+    pin: { x: 490, y: 871 }, coords: { lat: 11.9441, lng: 121.933 },
   },
   {
     id: 'tambisaan-beach', name: 'Tambisaan Beach', subtitle: 'Snorkeling beach on Jetty Port Rd', address: 'Jetty Port Rd, Aklan',
     priceMin: 1000, priceMax: 1300, perPax: 1000, rating: 4.3, hours: 'Day and Night', images: range('places/tambisaan', 4),
     description: 'A laid-back beach on the east side known for its coral garden. Bring a mask: the reef starts a few metres from shore.',
     amenities: [{ icon: 'waves', label: 'Coral Garden' }, { icon: 'boat', label: 'Kayak Rentals' }, { icon: 'palm', label: 'Shaded Huts' }],
-    pin: { x: 402, y: 779 },
+    pin: { x: 402, y: 779 }, coords: { lat: 11.9487, lng: 121.9391 },
   },
 ]
 

@@ -23,7 +23,10 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create, update: if isMe(uid)
         && data().keys().hasOnly(['name', 'handle', 'avatar', 'bio', 'tagline', 'travelBuddies', 'followers', 'createdAt'])
-        && shortString(data().name, 80) && shortString(data().handle, 60);
+        && shortString(data().name, 80)
+        && data().handle is string && data().handle.matches('^[A-Za-z0-9._]{3,30}$')
+        && (!('avatar' in data()) || shortString(data().avatar, 60000))   // a /img path or a ~40 KB data URL
+        && (!('bio' in data()) || (data().bio is list && data().bio.size() <= 4));
 
       match /private/{doc} {
         allow read, write: if isMe(uid) && doc == 'account';
@@ -31,18 +34,29 @@ service cloud.firestore {
     }
 
     match /events/{eventId} {
+      function validEvent() {
+        return shortString(data().title, 120)
+          && shortString(data().location, 200)
+          && data().price is number && data().price > 0
+          && data().images is list && data().images.size() >= 1 && data().images.size() <= 8
+          && (!('highlights' in data()) || (data().highlights is list && data().highlights.size() <= 10))
+          && (!('maxGroup' in data()) || data().maxGroup == null || (data().maxGroup is int && data().maxGroup >= 2 && data().maxGroup <= 999))
+          // the map pin, if there is one
+          && (!('coords' in data()) || (data().coords.keys().hasOnly(['lat', 'lng'])
+            && data().coords.lat is number && math.abs(data().coords.lat) <= 90
+            && data().coords.lng is number && math.abs(data().coords.lng) <= 180));
+      }
       allow read: if signedIn();
       allow create: if signedIn()
         && data().hostId == request.auth.uid
-        && shortString(data().title, 120)
-        && shortString(data().location, 200)
-        && data().price is number && data().price > 0
-        && data().images is list && data().images.size() >= 1 && data().images.size() <= 8
+        && validEvent()
         && data().views == 0
         && data().createdAt == request.time;
       allow update: if signedIn() && resource.data.hostId == request.auth.uid
+        && validEvent()
         && data().hostId == resource.data.hostId
-        && data().createdAt == resource.data.createdAt;
+        && data().createdAt == resource.data.createdAt
+        && data().views == resource.data.views;
       allow delete: if signedIn() && resource.data.hostId == request.auth.uid;
     }
 

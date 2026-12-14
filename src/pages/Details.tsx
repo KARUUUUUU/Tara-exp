@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Avatar, BackButton, Carousel, HostLine, Screen, Toast, useBump, useDesktop } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { MapView } from '../components/Map'
 import { useStore } from '../store'
 import { dateRange, peso, places, type Amenity, type TaraEvent } from '../data'
 
@@ -92,7 +93,9 @@ export function EventDetail() {
   const onStar = () => { toggleStar(e.id); setToast(starred ? 'Removed from interested' : 'Marked as interested') }
 
   const joinButton = (cls: string) => mine ? (
-    <span className={`h-[39px] px-5 grid place-items-center rounded-[6px] border border-brand text-brand text-[14px] ${cls}`}>You&rsquo;re hosting</span>
+    <Link to={`/events/${e.id}/edit`} className={`press-deep h-[39px] px-5 flex items-center justify-center gap-1.5 rounded-[6px] border border-brand text-brand text-[14px] hover:bg-cream ${cls}`}>
+      <Icon name="edit" size={16} strokeWidth={2.2} />Edit event
+    </Link>
   ) : (
     <button key={joinBump} disabled={full} onClick={onJoin}
       className={`h-[39px] rounded-[6px] text-[18px] disabled:opacity-50 hover:brightness-105 ${joined ? 'bg-white border border-brand text-brand' : 'bg-brand text-white'} ${joinBump && joined ? 'animate-ring' : ''} ${cls}`}>
@@ -126,6 +129,12 @@ export function EventDetail() {
           <AmenityList title="What this trip offers" items={e.inclusions} />
         </>
       )}
+      <Divider />
+      <section className="px-3 lg:px-0">
+        <h3 className="text-[13px] font-bold">Where you&rsquo;ll be</h3>
+        <p className="mt-0.5 mb-2 flex items-center gap-1 text-[10px] text-ink/70"><Icon name="pin" size={12} className="text-brand shrink-0" />{e.location}</p>
+        {e.coords && <MapView coords={e.coords} className="h-[180px] lg:h-[240px]" />}
+      </section>
       <People title="Joiners" people={joiners} highlight={joinBump && joined ? me?.id : undefined} empty={mine ? 'No joiners yet. Share your event!' : 'Be the first to join!'} />
       {(interested.length > 0 || e.interestedExtra > 0) && <People title="Interested" people={interested} extra={e.interestedExtra} highlight={starBump && starred ? me?.id : undefined} />}
     </>

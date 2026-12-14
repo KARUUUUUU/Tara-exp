@@ -22,7 +22,7 @@ To develop without touching the real project: `npx firebase-tools emulators:star
 
 | Path | What | Who can read / write |
 |---|---|---|
-| `users/{uid}` | public profile (name, handle, avatar, bio) | any signed-in user / owner |
+| `users/{uid}` | public profile (name, handle, bio, avatar as a 256px photo ≤40 KB inline) | any signed-in user / owner |
 | `users/{uid}/private/account` | email, phone, birthday, gender | owner only |
 | `events/{id}` | events hosted by users (photos inline, ≤110 KB each) | any signed-in user / host |
 | `joins/{eventId}_{uid}` | who joined which event | any signed-in user / that user |

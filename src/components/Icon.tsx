@@ -3,7 +3,7 @@ import type { IconName } from '../data'
 type Name =
   | IconName
   | 'back' | 'filter' | 'pointer' | 'eye' | 'star' | 'verified' | 'close' | 'chevron-down' | 'chevron-left' | 'chevron-right'
-  | 'map' | 'plus' | 'clip' | 'buddy' | 'chat' | 'grid' | 'home' | 'check' | 'logout'
+  | 'map' | 'plus' | 'clip' | 'buddy' | 'chat' | 'grid' | 'home' | 'check' | 'logout' | 'edit' | 'trash' | 'search' | 'locate' | 'pin'
 
 const paths: Record<Name, React.ReactNode> = {
   back: <path d="M19 12H5m6-6-6 6 6 6" />,
@@ -25,6 +25,11 @@ const paths: Record<Name, React.ReactNode> = {
   home: <path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z" fill="currentColor" stroke="none" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   logout: <path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" />,
+  edit: <path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
+  locate: <><circle cx="12" cy="12" r="6.5" /><circle cx="12" cy="12" r="2" fill="currentColor" /><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" /></>,
+  pin: <><path d="M12 21s-7-6.3-7-11.5a7 7 0 0 1 14 0C19 14.7 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></>,
+  trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />,
   // amenities / highlights
   umbrella: <><path d="M3 12a9 9 0 0 1 18 0z" fill="currentColor" /><path d="M12 12v7a2 2 0 0 0 4 0M2 21h20" /></>,
   palm: <path d="M12 21V10m0 0c-2-3-6-3-8-1m8 1c2-3 6-3 8-1m-8 1c-1-3-4-5-7-5m7 5c1-3 4-5 7-5M3 21c2-1 4-1 6 0s4 1 6 0 4-1 6 0" />,

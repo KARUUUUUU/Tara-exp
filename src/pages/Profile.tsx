@@ -60,6 +60,12 @@ export function Profile({ self = false }: { self?: boolean }) {
           <div><p className="font-bold">{user.followers ?? 0}</p><p>Followers</p></div>
         </div>
 
+        {self && (
+          <Link to="/profile/edit" className="press-deep mt-4 flex items-center justify-center gap-1.5 h-[34px] w-[150px] rounded-[6px] border border-brand-dark text-brand-dark text-[11px] font-bold hover:bg-cream">
+            <Icon name="edit" size={14} strokeWidth={2.2} />Edit profile
+          </Link>
+        )}
+
         {!self && (
           <div className="relative mt-4 flex gap-2">
             <button key={followBump} onClick={() => toggleFollow(user.id)}

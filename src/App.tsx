@@ -5,7 +5,8 @@ import { Login, Register } from './pages/Auth'
 import { Events } from './pages/Events'
 import { EventDetail, PlaceDetail } from './pages/Details'
 import { Explore } from './pages/Explore'
-import { Host } from './pages/Host'
+import { EditEvent, Host } from './pages/Host'
+import { EditProfile } from './pages/EditProfile'
 import { Profile } from './pages/Profile'
 import { Chat, Inbox } from './pages/Messages'
 
@@ -48,6 +49,8 @@ export default function App() {
             <Route path="/places/:id" element={<PlaceDetail />} />
             <Route path="/host" element={<Host />} />
             <Route path="/profile" element={<Profile self />} />
+            <Route path="/profile/edit" element={<EditProfile />} />
+            <Route path="/events/:id/edit" element={<EditEvent />} />
             <Route path="/users/:id" element={<Profile />} />
             <Route path="/messages" element={<Inbox />} />
             <Route path="/messages/:id" element={<Chat />} />

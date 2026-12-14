@@ -1,66 +1,100 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BackButton, Carousel, Field, Pill, Screen, SectionTitle } from '../components/ui'
 import { Calendar, type Range } from '../components/Calendar'
 import { Icon } from '../components/Icon'
-import { useStore } from '../store'
-import { places, type Amenity } from '../data'
+import { LocationPicker } from '../components/Map'
+import { useStore, type EventInput } from '../store'
+import { shrinkPhoto } from '../images'
+import { places, type Amenity, type Highlight, type IconName, type LatLng, type Place, type TaraEvent } from '../data'
 
-/** Downscale an uploaded photo to a JPEG data URL of at most ~110 KB, so up to 8 of them
- *  fit in one Firestore event document (1 MiB limit). */
-function shrink(file: File, max = 900, budget = 110_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file)
-    const img = new Image()
-    img.onload = () => {
-      const s = Math.min(1, max / img.width)
-      const c = document.createElement('canvas')
-      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s)
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
-      URL.revokeObjectURL(url)
-      let q = 0.72, out = c.toDataURL('image/jpeg', q)
-      while (out.length > budget && q > 0.35) out = c.toDataURL('image/jpeg', (q -= 0.08))
-      if (out.length > budget) return resolve(shrink(file, Math.round(max * 0.75), budget))
-      resolve(out)
-    }
-    img.onerror = reject
-    img.src = url
-  })
-}
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
+/** Pick an icon from what the words are about. */
+const iconFor = (text: string, fallback: IconName = 'check'): IconName =>
+  /wi-?fi|internet/i.test(text) ? 'wifi'
+  : /breakfast|lunch|dinner|food|meal|eat|lechon|seafood|snack/i.test(text) ? 'bread'
+  : /drink|bar|cocktail|party/i.test(text) ? 'cocktail'
+  : /room|stay|hotel|resort|bed|sleep|camp/i.test(text) ? 'bed'
+  : /boat|island|hop|cruise|ferry|kayak|paddle/i.test(text) ? 'boat'
+  : /swim|snorkel|dive|surf|falls|river|waves|canyon/i.test(text) ? 'waves'
+  : /beach|shore|sand/i.test(text) ? 'umbrella'
+  : /sunrise|sunset|sun\b|hike|trek|view/i.test(text) ? 'sun'
+  : /night|stars|camp ?fire/i.test(text) ? 'moon'
+  : /photo|camera|shoot/i.test(text) ? 'camera'
+  : /music|band|gig|concert/i.test(text) ? 'music'
+  : /coffee|cafe/i.test(text) ? 'coffee'
+  : /park(ing)?\b|van|transfer|ride|car\b/i.test(text) ? 'parking'
+  : /palm|coconut|jungle|forest/i.test(text) ? 'palm'
+  : /aircon|air-?con/i.test(text) ? 'ac'
+  : /bag|gear|kit/i.test(text) ? 'bag'
+  : fallback
+
+const GROUP_PRESETS = [2, 4, 6, 8, 10]
+
+/** /host: a new event, optionally prefilled from a place (/host?place=…). */
 export function Host() {
   const [params] = useSearchParams()
-  const place = places.find((p) => p.id === params.get('place'))
-  const { hostEvent } = useStore()
+  return <EventForm place={places.find((p) => p.id === params.get('place'))} />
+}
+
+/** /events/:id/edit: the same form, prefilled, for the event's host only. */
+export function EditEvent() {
+  const { id = '' } = useParams()
+  const { getEvent, me } = useStore()
+  // Keep the event we opened, so deleting it doesn't yank the page away before we navigate ourselves.
+  const [e] = useState(() => getEvent(id))
+  if (!e) return <Navigate to="/" replace />
+  if (e.hostId !== me?.id) return <Navigate to={`/events/${id}`} replace />
+  return <EventForm existing={e} place={places.find((p) => p.id === e.placeId)} />
+}
+
+function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent }) {
+  const { hostEvent, updateEvent, deleteEvent } = useStore()
   const nav = useNavigate()
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const [images, setImages] = useState<string[]>(place?.images ?? [])
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [price, setPrice] = useState(place ? String(place.perPax) : '')
-  const [where, setWhere] = useState(place?.address ?? '')
-  const [dates, setDates] = useState<Range>({ start: null, end: null })
+  const [images, setImages] = useState<string[]>(existing?.images ?? place?.images ?? [])
+  const [title, setTitle] = useState(existing?.title ?? '')
+  const [description, setDescription] = useState(existing?.description ?? '')
+  const [price, setPrice] = useState(existing ? String(existing.price) : place ? String(place.perPax) : '')
+  const [where, setWhere] = useState(existing?.location ?? place?.address ?? '')
+  const [coords, setCoords] = useState<LatLng | undefined>(existing?.coords ?? place?.coords)
+  const [region, setRegion] = useState(existing?.region ?? '')
+  const [dates, setDates] = useState<Range>(existing ? { start: existing.start, end: existing.end } : { start: null, end: null })
   const [inclusion, setInclusion] = useState('')
-  const [inclusions, setInclusions] = useState<string[]>(place?.amenities.map((a) => a.label) ?? [])
-  const [itinerary, setItinerary] = useState<string | null>(null)
-  const [group, setGroup] = useState<number | null>(null)
+  const [inclusions, setInclusions] = useState<string[]>((existing?.inclusions ?? place?.amenities ?? []).map((a) => a.label))
+  const [stops, setStops] = useState<Highlight[]>(existing?.highlights ?? [])
+  const [stopTitle, setStopTitle] = useState('')
+  const [stopText, setStopText] = useState('')
+  const [group, setGroup] = useState<number | null>(existing?.maxGroup ?? null)
+  const [customGroup, setCustomGroup] = useState(existing?.maxGroup && !GROUP_PRESETS.includes(existing.maxGroup) ? String(existing.maxGroup) : '')
+  const joined = existing?.joinerIds.length ?? 0
+  const today = todayIso()
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState<'save' | 'delete' | null>(null)
   const [attempt, setAttempt] = useState(0) // re-keys the error box so it shakes on every failed submit
 
-  const linkedPlace = place ?? places.find((p) => where && p.address.toLowerCase() === where.toLowerCase())
+  const linkedPlace = place && where === place.address ? place : places.find((p) => where && p.address.toLowerCase() === where.toLowerCase())
 
   const addImages = async (files: FileList | null) => {
     if (!files?.length) return
     setBusy(true)
-    try { const urls = await Promise.all([...files].slice(0, 6).map((f) => shrink(f))); setImages((prev) => [...urls, ...prev].slice(0, 8)) }
+    try { const urls = await Promise.all([...files].slice(0, 6).map((f) => shrinkPhoto(f))); setImages((prev) => [...urls, ...prev].slice(0, 8)) }
+    catch (err) { setErrors([(err as Error).message]); setAttempt((n) => n + 1) }
     finally { setBusy(false) }
   }
 
   const addInclusion = () => { const v = inclusion.trim(); if (v && !inclusions.includes(v)) setInclusions([...inclusions, v]); setInclusion('') }
+  const addStop = () => {
+    const t = stopTitle.trim(), x = stopText.trim()
+    if (!t || stops.some((s) => s.title === t)) return
+    setStops([...stops, { icon: iconFor(`${t} ${x}`, 'sun'), title: t, text: x }]); setStopTitle(''); setStopText('')
+  }
+  const moveStop = (i: number, d: -1 | 1) => { const s = [...stops]; [s[i], s[i + d]] = [s[i + d], s[i]]; setStops(s) }
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
     const errs: string[] = []
     if (!images.length) errs.push('Add at least one image')
@@ -69,30 +103,67 @@ export function Host() {
     if (!(+price > 0)) errs.push('Set a cost per person')
     if (!where.trim()) errs.push('Say where you’ll be')
     if (!dates.start) errs.push('Pick your dates')
+    else if (dates.start < today && dates.start !== existing?.start) errs.push('Pick dates that haven’t passed yet')
+    if (group !== null && group < 2) errs.push('A group needs at least 2 people')
+    if (group !== null && group < joined) errs.push(`${joined} people have already joined, so the group can’t be smaller than ${joined}`)
+    if (stopTitle.trim()) errs.push('Add or clear the itinerary stop you started')
     setErrors(errs)
     if (errs.length) { setAttempt((n) => n + 1); document.getElementById('host-errors')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return }
 
-    const iconFor = (label: string): Amenity['icon'] =>
-      place?.amenities.find((a) => a.label === label)?.icon ?? (/wi-?fi/i.test(label) ? 'wifi' : /breakfast|food|meal/i.test(label) ? 'bread' : /room|stay|hotel/i.test(label) ? 'bed' : /boat|island/i.test(label) ? 'boat' : 'check')
+    const inclusionIcon = (label: string): Amenity['icon'] =>
+      existing?.inclusions.find((a) => a.label === label)?.icon ?? place?.amenities.find((a) => a.label === label)?.icon ?? iconFor(label)
+    const typedRegion = where.includes(',') ? where.split(',').pop()!.trim() : ''
 
-    const id = hostEvent({
-      title: title.trim(), description: description.trim() + (itinerary ? `\n\nItinerary attached: ${itinerary}` : ''),
-      location: where.trim(), region: where.split(',').pop()!.trim(),
+    const input: EventInput = {
+      title: title.trim(), description: description.trim(),
+      location: where.trim(), region: region || typedRegion || where.trim(), coords: coords ?? linkedPlace?.coords,
       start: dates.start!, end: dates.end ?? dates.start!, price: Math.round(+price), images,
-      highlights: [], inclusions: inclusions.map((label) => ({ icon: iconFor(label), label })),
+      highlights: stops, inclusions: inclusions.map((label) => ({ icon: inclusionIcon(label), label })),
       maxGroup: group, placeId: linkedPlace?.id,
-    })
-    nav(`/events/${id}`, { replace: true })
+    }
+    if (!existing) return nav(`/events/${hostEvent(input)}`, { replace: true })
+
+    setSaving('save')
+    try {
+      await updateEvent(existing.id, input)
+      nav(`/events/${existing.id}`, { replace: true })
+    } catch (err) {
+      console.error(err)
+      setSaving(null); setErrors(['Couldn’t save your changes. Check your connection and try again.']); setAttempt((n) => n + 1)
+    }
+  }
+
+  const remove = async () => {
+    if (!existing) return
+    const people = existing.joinerIds.length
+    if (!confirm(`Delete “${existing.title}”?${people ? ` ${people} ${people === 1 ? 'person has' : 'people have'} joined it.` : ''} This can’t be undone.`)) return
+    setSaving('delete')
+    try {
+      await deleteEvent(existing.id)
+      nav('/profile', { replace: true })
+    } catch (err) {
+      console.error(err)
+      setSaving(null); setErrors(['Couldn’t delete the event. Check your connection and try again.']); setAttempt((n) => n + 1)
+    }
   }
 
   return (
     <Screen footer={
-      <div className="h-[54px] shrink-0 bg-white border-t border-line px-[15px] flex items-center lg:justify-end lg:px-8">
-        <button form="host-form" type="submit" className="lg:w-[280px] w-full h-[39px] rounded-[6px] bg-brand text-white text-[18px] font-medium hover:brightness-105">Host</button>
+      <div className="h-[54px] shrink-0 bg-white border-t border-line px-[15px] flex items-center gap-2 lg:justify-end lg:px-8">
+        {existing && (
+          <button type="button" onClick={remove} disabled={saving !== null} aria-label="Delete event"
+            className="press-deep h-[39px] shrink-0 flex items-center gap-1.5 px-3 rounded-[6px] border border-red-300 text-red-600 text-[13px] hover:bg-red-50 disabled:opacity-50">
+            <Icon name="trash" size={16} />{saving === 'delete' ? 'Deleting…' : <span className="hidden lg:inline">Delete event</span>}
+          </button>
+        )}
+        <button form="host-form" type="submit" disabled={saving !== null}
+          className="lg:w-[280px] w-full h-[39px] rounded-[6px] bg-brand text-white text-[18px] font-medium hover:brightness-105 disabled:opacity-60">
+          {existing ? (saving === 'save' ? 'Saving…' : 'Save changes') : 'Host'}
+        </button>
       </div>
     }>
       <form id="host-form" onSubmit={submit} noValidate className="lg:grid lg:grid-cols-[1.15fr_1fr] lg:gap-x-10 lg:items-start lg:px-8 lg:pt-5 lg:pb-10">
-        <h1 className="hidden lg:block lg:col-span-2 mb-3 text-[20px] font-bold">Host an event</h1>
+        <h1 className="hidden lg:block lg:col-span-2 mb-3 text-[20px] font-bold">{existing ? 'Edit event' : 'Host an event'}</h1>
         <div className="relative h-[280px] lg:sticky lg:top-5 lg:h-[460px] lg:rounded-[12px] lg:overflow-hidden bg-brand-soft">
           {images.length > 0 && <Carousel key={images[0]} images={images} className="h-full animate-fade-in" />}
           {images.length === 0 && (
@@ -142,30 +213,61 @@ export function Host() {
 
           <section className="space-y-3">
             <SectionTitle>Where you&rsquo;ll be</SectionTitle>
-            <div className="px-2 space-y-3">
-              <div className="flex h-8 rounded-[6px] border border-brand overflow-hidden">
-                <input aria-label="Where will you be?" placeholder="Where will you be?" value={where} onChange={(e) => setWhere(e.target.value)} list="host-places"
-                  className="flex-1 px-2.5 text-[10px] outline-none placeholder:text-brand/80" />
-                <datalist id="host-places">{places.map((p) => <option key={p.id} value={p.address}>{p.name}</option>)}</datalist>
-                <span className="grid place-items-center w-9 bg-brand text-white"><Icon name="map" size={16} /></span>
-              </div>
+            <div className="px-2">
+              <LocationPicker address={where} coords={coords}
+                suggestions={places.map((p) => ({ label: p.name, address: p.address, coords: p.coords }))}
+                onChange={(n) => { setWhere(n.address); setCoords(n.coords); if (n.region !== undefined) setRegion(n.region) }} />
               {linkedPlace && (
-                <div className="relative h-[156px] rounded-[6px] border border-brand overflow-hidden">
-                  <img src="/img/map/hosting.png" alt="" className="w-full h-full object-cover" />
-                  <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 grid place-items-center size-10 rounded-full bg-brand/40">
-                    <span className="grid place-items-center size-6 rounded-full bg-brand text-ink"><Icon name="home" size={14} /></span>
-                  </span>
-                  <span className="absolute left-2 bottom-2 px-2 py-0.5 rounded-full bg-white/90 text-[9px] font-medium">{linkedPlace.name}</span>
-                </div>
+                <p className="mt-1.5 flex items-center gap-1 text-[9px]"><Icon name="home" size={11} className="text-brand" />Staying at <b className="font-medium">{linkedPlace.name}</b></p>
               )}
             </div>
           </section>
 
           <section className="space-y-3">
-            <SectionTitle>Itinerary / Inclusions</SectionTitle>
+            <SectionTitle>Itinerary</SectionTitle>
+            <div className="px-2 space-y-2">
+              {stops.length > 0 && (
+                <ol className="space-y-1.5">
+                  {stops.map((st, i) => (
+                    <li key={st.title} className="flex items-start gap-2 p-2 rounded-[6px] bg-cream animate-bounce-in">
+                      <span className="grid place-items-center size-5 shrink-0 rounded-full bg-brand text-[9px] font-bold">{i + 1}</span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[11px] font-medium flex items-center gap-1"><Icon name={st.icon} size={12} className="text-brand shrink-0" />{st.title}</p>
+                        {st.text && <p className="text-[9px] text-ink/70 leading-snug">{st.text}</p>}
+                      </div>
+                      <div className="flex shrink-0">
+                        <button type="button" aria-label={`Move ${st.title} up`} disabled={i === 0} onClick={() => moveStop(i, -1)} className="p-0.5 text-muted disabled:opacity-30 rotate-90"><Icon name="chevron-left" size={12} /></button>
+                        <button type="button" aria-label={`Move ${st.title} down`} disabled={i === stops.length - 1} onClick={() => moveStop(i, 1)} className="p-0.5 text-muted disabled:opacity-30 -rotate-90"><Icon name="chevron-left" size={12} /></button>
+                        <button type="button" aria-label={`Remove ${st.title}`} onClick={() => setStops(stops.filter((x) => x !== st))} className="p-0.5 text-muted"><Icon name="close" size={12} /></button>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {stops.length < 10 && (
+                <div className="rounded-[6px] border border-brand focus-within:ring-2 focus-within:ring-brand/30">
+                  <div className="flex items-center h-9 pl-3 pr-1">
+                    <input aria-label="Itinerary stop" placeholder={stops.length ? 'Next stop or activity' : 'First stop or activity, e.g. Island hopping'} value={stopTitle} maxLength={50}
+                      onChange={(e) => setStopTitle(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addStop() } }}
+                      className="flex-1 text-[12px] outline-none placeholder:text-brand/80" />
+                    <button type="button" onClick={addStop} aria-label="Add stop" className="press-deep p-1.5 text-brand hover:rotate-90 transition-transform duration-200"><Icon name="plus" size={18} /></button>
+                  </div>
+                  {stopTitle.trim() && (
+                    <input aria-label="Stop details" placeholder="Details (optional)" value={stopText} maxLength={160}
+                      onChange={(e) => setStopText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addStop() } }}
+                      className="w-full h-8 px-3 border-t border-brand/40 text-[11px] outline-none placeholder:text-brand/60 animate-fade-in" />
+                  )}
+                </div>
+              )}
+              <p className="text-[8px] text-muted">These show as the trip highlights on your event page, in this order.</p>
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <SectionTitle>Inclusions</SectionTitle>
             <div className="px-2">
               <div className="flex items-center h-9 pl-3 pr-1 rounded-[6px] border border-brand">
-                <input aria-label="Inclusions" placeholder="Inclusions" value={inclusion} onChange={(e) => setInclusion(e.target.value)}
+                <input aria-label="Inclusions" placeholder="What’s included, e.g. Breakfast" value={inclusion} onChange={(e) => setInclusion(e.target.value)} maxLength={40}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addInclusion() } }} className="flex-1 text-[12px] outline-none placeholder:text-brand/80" />
                 <button type="button" onClick={addInclusion} aria-label="Add inclusion" className="press-deep p-1.5 text-brand hover:rotate-90 transition-transform duration-200"><Icon name="plus" size={18} /></button>
               </div>
@@ -178,25 +280,28 @@ export function Host() {
                   ))}
                 </div>
               )}
-              <label className="mt-2 flex items-center justify-center gap-1 text-[10px] text-brand cursor-pointer">
-                {itinerary ?? 'Attach Itinerary'} <Icon name="clip" size={12} />
-                <input type="file" accept=".pdf,.doc,.docx,.txt,image/*" hidden onChange={(e) => setItinerary(e.target.files?.[0]?.name ?? null)} />
-              </label>
             </div>
           </section>
 
           <section className="space-y-3">
             <SectionTitle>Date</SectionTitle>
             <div className="px-2 lg:max-w-[380px]">
-              <Calendar value={dates} onChange={setDates} initialMonth="2027-07-01" />
+              <Calendar value={dates} onChange={setDates} min={existing && existing.start < today ? existing.start : today} />
             </div>
           </section>
 
           <section className="space-y-3">
             <SectionTitle>Group Size</SectionTitle>
-            <div className="flex justify-between">
-              {[2, 3, 4, 5].map((g) => <Pill key={g} active={group === g} onClick={() => setGroup(g)}>{g}</Pill>)}
-              <Pill active={group === null} onClick={() => setGroup(null)}>No Limit</Pill>
+            <div className="flex flex-wrap gap-2 justify-between">
+              {GROUP_PRESETS.map((g) => <Pill key={g} active={group === g && !customGroup} onClick={() => { setGroup(g); setCustomGroup('') }}>{g}</Pill>)}
+              <Pill active={group === null} onClick={() => { setGroup(null); setCustomGroup('') }}>No Limit</Pill>
+            </div>
+            <div className="px-2 flex items-center gap-2 text-[10px]">
+              <label htmlFor="group-custom">Or exactly</label>
+              <input id="group-custom" inputMode="numeric" placeholder="e.g. 15" value={customGroup}
+                onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(0, 3); setCustomGroup(v); setGroup(v ? +v : null) }}
+                className={`w-16 h-7 px-2 rounded-[6px] border text-[11px] outline-none focus:ring-2 focus:ring-brand/30 ${customGroup ? 'border-brand' : 'border-line'}`} />
+              <span className="text-muted">people{joined > 0 ? ` · ${joined} joined so far` : ''}</span>
             </div>
           </section>
         </div>

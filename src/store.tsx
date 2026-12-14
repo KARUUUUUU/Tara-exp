@@ -3,7 +3,7 @@ import {
   createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User as AuthUser,
 } from 'firebase/auth'
 import {
-  collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, type Timestamp,
+  collection, deleteDoc, deleteField, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch, type Timestamp,
 } from 'firebase/firestore'
 import { auth, db } from './firebase'
 import { seedEvents, users as seedUsers, type TaraEvent, type User } from './data'
@@ -49,8 +49,16 @@ type Ctx = {
   requestBuddy: (id: string) => void
   cancelBuddyRequest: (id: string) => void
   respondToBuddy: (id: string, accept: boolean) => void
-  hostEvent: (e: Omit<TaraEvent, 'id' | 'hostId' | 'views' | 'postedDaysAgo' | 'joinerIds' | 'interestedIds' | 'interestedExtra'>) => string
+  hostEvent: (e: EventInput) => string
+  /** Change an event you host. Resolves when the server has accepted it. */
+  updateEvent: (id: string, e: EventInput) => Promise<void>
+  deleteEvent: (id: string) => Promise<void>
+  /** Change your own profile. Resolves when the server has accepted it. */
+  updateProfile: (p: ProfileInput) => Promise<void>
 }
+
+export type EventInput = Omit<TaraEvent, 'id' | 'hostId' | 'views' | 'postedDaysAgo' | 'joinerIds' | 'interestedIds' | 'interestedExtra'>
+export type ProfileInput = { firstName: string; lastName: string; handle: string; bio: string[]; avatar: string }
 
 const StoreContext = createContext<Ctx | null>(null)
 
@@ -81,6 +89,13 @@ function useLive<T>(uid: string | null, initial: T, subscribe: (uid: string, set
   return v
 }
 
+/** Handles: 3–30 of A–Z, 0–9, dot or underscore (firestore.rules checks the same). */
+export const HANDLE_RE = /^[A-Za-z0-9._]{3,30}$/
+function makeHandle(first: string, last: string, uid: string) {
+  const base = `${first}_${last}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30)
+  return HANDLE_RE.test(base) ? base : (base + '_' + uid).slice(0, 30)
+}
+
 const logErr = (what: string) => (e: Error) => console.error(`Firestore ${what}:`, e)
 
 /** Every document of a collection, as plain data. */
@@ -102,14 +117,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const account = useLive<Account | null>(uid, null, (id, set) =>
     onSnapshot(doc(db, 'users', id, 'private', 'account'), (d) => set(d.exists() ? { ...(d.data() as Omit<Account, 'id'>), id } : null), logErr('account')))
 
-  const hosted = useLive<TaraEvent[]>(uid, [], (_, set) =>
+  // null until the first snapshot, so a refresh on /events/<hosted id> waits instead of bouncing home
+  const hosted = useLive<TaraEvent[] | null>(uid, null, (_, set) =>
     onSnapshot(collection(db, 'events'), (snap) => {
       const list = snap.docs.map((d) => {
         const { createdAt, ...e } = d.data({ serverTimestamps: 'estimate' }) as StoredEvent
         return { ...e, id: d.id, postedDaysAgo: daysSince(createdAt), _t: createdAt?.toMillis() ?? Date.now() }
       })
       set(list.sort((a, b) => b._t - a._t).map(({ _t, ...e }) => e))
-    }, logErr('events')))
+    }, (e) => { logErr('events')(e); set([]) }))
 
   const joins = useLive<EventLink[]>(uid, [], (_, set) => watchAll('joins', set))
   const interests = useLive<EventLink[]>(uid, [], (_, set) => watchAll('interests', set))
@@ -136,7 +152,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const profile = uid ? profiles?.[uid] : undefined
     // Right after sign-up the profile doc may not have synced yet; fall back to the auth record.
     const baseMe: User | null = uid ? profile ?? {
-      id: uid, name: authUser?.displayName || authUser?.email?.split('@')[0] || 'Traveler', handle: uid.slice(0, 8),
+      id: uid, name: authUser?.displayName || authUser?.email?.split('@')[0] || 'Traveler', handle: 'user_' + uid.slice(0, 8),
       avatar: '/img/avatars/me.jpg', bio: ['✈️ New to Tara!'], travelBuddies: 0, followers: 0,
     } : null
 
@@ -166,7 +182,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const add = extra.filter((x) => !base.includes(x))
       return add.length ? [...base, ...add] : base
     }
-    const events = [...hosted, ...seedEvents].map((e) => ({
+    const events = [...(hosted ?? []), ...seedEvents].map((e) => ({
       ...e,
       joinerIds: addUnique(e.joinerIds, joinersOf.get(e.id)),
       interestedIds: addUnique(e.interestedIds, interestedOf.get(e.id)),
@@ -190,7 +206,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
 
     return {
-      ready: authUser !== undefined && (!uid || profiles !== null),
+      ready: authUser !== undefined && (!uid || (profiles !== null && hosted !== null)),
       me, account, events,
       getEvent: (id) => events.find((x) => x.id === id),
       getUser: (id) => allUsers[id],
@@ -212,7 +228,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const b = writeBatch(db)
           b.set(doc(db, 'users', user.uid), {
             name: `${a.firstName} ${a.lastName}`.trim(),
-            handle: (a.firstName + '_' + a.lastName).replace(/\s+/g, ''),
+            handle: makeHandle(a.firstName, a.lastName, user.uid),
             avatar: '/img/avatars/me.jpg', bio: ['✈️ New to Tara!'], travelBuddies: 0, followers: 0,
             createdAt: serverTimestamp(),
           })
@@ -252,6 +268,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setDoc(ref, { ...e, hostId: uid!, views: 0, joinerIds: [], interestedIds: [], interestedExtra: 0, createdAt: serverTimestamp() })
           .catch(logErr('host event'))
         return ref.id
+      },
+      updateEvent: (id, e) => updateDoc(doc(db, 'events', id), { ...e, placeId: e.placeId ?? deleteField(), coords: e.coords ?? deleteField(), updatedAt: serverTimestamp() }),
+      deleteEvent: (id) => deleteDoc(doc(db, 'events', id)),
+
+      updateProfile: async ({ firstName, lastName, handle, bio, avatar }) => {
+        if (!uid) throw new Error('Not signed in')
+        const b = writeBatch(db)
+        b.set(doc(db, 'users', uid), { name: `${firstName} ${lastName}`.trim(), handle, bio, avatar }, { merge: true })
+        b.set(doc(db, 'users', uid, 'private', 'account'), { firstName, lastName }, { merge: true })
+        await b.commit()
       },
     }
   }, [authUser, uid, profiles, account, hosted, joins, interests, follows, buddyRequests])
