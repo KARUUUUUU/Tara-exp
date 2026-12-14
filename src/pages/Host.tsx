@@ -3,7 +3,7 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-
 import { BackButton, Carousel, Field, Pill, Screen, SectionTitle } from '../components/ui'
 import { Calendar, type Range } from '../components/Calendar'
 import { Icon } from '../components/Icon'
-import { LocationPicker } from '../components/Map'
+import { LocationPicker } from '../components/LazyMap'
 import { useStore, type EventInput } from '../store'
 import { shrinkPhoto } from '../images'
 import { places, type Amenity, type Highlight, type IconName, type LatLng, type Place, type TaraEvent } from '../data'

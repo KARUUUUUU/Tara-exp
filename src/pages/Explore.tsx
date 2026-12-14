@@ -1,71 +1,28 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Carousel, Screen, SearchBar, useDesktop } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { MAP, peso, places, type Place } from '../data'
-
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+import { ExploreMap } from '../components/LazyMap'
+import { peso, places, type Place } from '../data'
 
 export function Explore() {
   const [params, setParams] = useSearchParams()
   const selected = places.find((p) => p.id === params.get('place')) ?? null
   const [q, setQ] = useState('')
-  const box = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ w: 360, h: 533 })
-  const [pos, setPos] = useState({ x: -MAP.startX, y: -MAP.startY })
-  const drag = useRef<{ x: number; y: number; px: number; py: number; moved: boolean } | null>(null)
-  const [dragging, setDragging] = useState(false)
   const [closing, setClosing] = useState(false)
   const desktop = useDesktop()
 
-  useLayoutEffect(() => {
-    const el = box.current; if (!el) return
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  // Clamp to the map edges; if the viewport is bigger than the map (large monitors), centre it instead.
-  const axis = (v: number, view: number, map: number) => (view >= map ? (view - map) / 2 : clamp(v, view - map, 0))
-  const bound = (x: number, y: number) => ({ x: axis(x, size.w, MAP.width), y: axis(y, size.h, MAP.height) })
-  const focus = (p: Place) => setPos(bound(size.w / 2 - p.pin.x, size.h / (desktop ? 2.4 : 3) - p.pin.y))
-  const select = (p: Place | null) => { setParams(p ? { place: p.id } : {}, { replace: true }); if (p) { setClosing(false); focus(p) } }
-
-  useEffect(() => { if (selected) focus(selected); else setPos((p) => bound(p.x, p.y)) }, [size.w, size.h]) // eslint-disable-line react-hooks/exhaustive-deps
+  const select = (p: Place | null) => { setParams(p ? { place: p.id } : {}, { replace: true }); if (p) setClosing(false) }
 
   const matches = q ? places.filter((p) => `${p.name} ${p.address}`.toLowerCase().includes(q.toLowerCase())) : []
 
   const map = (
-      <div ref={box} className="relative flex-1 overflow-hidden touch-none cursor-grab active:cursor-grabbing bg-[#eef0f3]"
-        onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y, moved: false }; setDragging(true); (e.target as Element).setPointerCapture?.(e.pointerId) }}
-        onPointerMove={(e) => {
-          const d = drag.current; if (!d) return
-          const dx = e.clientX - d.x, dy = e.clientY - d.y
-          if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true
-          setPos(bound(d.px + dx, d.py + dy))
-        }}
-        onPointerUp={() => { setDragging(false); setTimeout(() => (drag.current = null)) }}>
-        <div className={`absolute top-0 left-0 will-change-transform ${dragging ? '' : 'transition-transform duration-500 ease-[cubic-bezier(.2,.8,.2,1)]'}`}
-          style={{ width: MAP.width, height: MAP.height, transform: `translate(${pos.x}px, ${pos.y}px)` }}>
-          <img src={MAP.src} alt="Map of Boracay" draggable={false} className="absolute inset-0 w-full h-full select-none" />
-          {places.map((p, i) => (
-            <button key={p.id} aria-label={p.name} onPointerUp={() => { if (!drag.current?.moved) select(p) }}
-              className="press-none absolute -translate-x-1/2 -translate-y-full group" style={{ left: p.pin.x, top: p.pin.y + 12 }}>
-              <span className="block animate-pin-drop" style={{ animationDelay: `${120 + i * 90}ms` }}>
-              <span key={String(selected?.id === p.id)} className={`block origin-bottom transition-[scale] duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] ${selected?.id === p.id ? 'scale-125 animate-bounce-in' : 'group-hover:scale-110 group-active:scale-95'}`}>
-                <svg width="34" height="42" viewBox="0 0 34 42" aria-hidden="true">
-                  <path d="M17 1C8.2 1 1 8 1 16.6 1 28 17 41 17 41s16-13 16-24.4C33 8 25.8 1 17 1z" fill="#EBB923" stroke="#fff" strokeWidth="2" />
-                  <circle cx="17" cy="16" r="6" fill="#fff" />
-                </svg>
-              </span>
-              </span>
-              <span className="absolute left-1/2 -translate-x-1/2 top-full mt-0.5 whitespace-nowrap text-[9px] lg:text-[11px] font-bold text-ink [text-shadow:0_0_3px_#fff,0_0_3px_#fff]">{p.name}</span>
-            </button>
-          ))}
-        </div>
+      <div className="relative flex-1 min-h-0 overflow-hidden bg-[#eef0f3]">
+        <ExploreMap places={places} selectedId={selected?.id ?? null} onSelect={(id) => select(places.find((p) => p.id === id) ?? null)}
+          cardFraction={selected ? (desktop ? 0.42 : 0.3) : 0.5} className="absolute inset-0" />
 
         {!selected && (
-          <p className="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-white/90 shadow-card text-[10px] text-muted pointer-events-none desk-zoom">Drag the map &middot; {desktop ? 'click' : 'tap'} a pin</p>
+          <p className="absolute z-[2] bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-white/90 shadow-card text-[10px] text-muted pointer-events-none desk-zoom whitespace-nowrap">Drag or pinch the map &middot; {desktop ? 'click' : 'tap'} a pin</p>
         )}
 
         {selected && <PlaceCard key={selected.id} p={selected} closing={closing} onClose={() => setClosing(true)} onClosed={() => { setClosing(false); select(null) }} />}
@@ -135,7 +92,7 @@ function PlaceCard({ p, closing, onClose, onClosed }: { p: Place; closing: boole
   const level = p.priceMax > 2500 ? 3 : p.priceMax > 1400 ? 2 : 1
   return (
     <div onPointerDown={(e) => e.stopPropagation()} onAnimationEnd={(e) => { if (closing && e.target === e.currentTarget) onClosed() }}
-      className={`desk-zoom absolute left-[14px] right-[13px] bottom-[17px] lg:right-auto lg:w-[300px] bg-white rounded-[10px] shadow-card overflow-hidden transition-[scale] has-[a:active]:scale-[.98] ${closing ? 'animate-pop-out' : 'animate-pop-in'}`}>
+      className={`desk-zoom absolute z-[500] left-[14px] right-[13px] bottom-[17px] lg:right-auto lg:w-[300px] bg-white rounded-[10px] shadow-card overflow-hidden transition-[scale] has-[a:active]:scale-[.98] ${closing ? 'animate-pop-out' : 'animate-pop-in'}`}>
       <div className="relative">
         <Carousel images={p.images} auto className="h-[160px]" />
         <div className="absolute top-2 right-2 flex items-center gap-1">

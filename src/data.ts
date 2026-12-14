@@ -59,8 +59,6 @@ export type Place = {
   images: string[]
   description: string
   amenities: Amenity[]
-  /** pin position on the 1386×918 map image, in image pixels */
-  pin: { x: number; y: number }
   coords: LatLng
 }
 
@@ -185,7 +183,7 @@ export const places: Place[] = [
       { icon: 'desk', label: '24/7 Front Desk Service' }, { icon: 'ac', label: 'Air-conditioned Rooms' }, { icon: 'wifi', label: 'Free Wi-Fi' },
       { icon: 'coffee', label: 'Daily Continental Breakfast' },
     ],
-    pin: { x: 352, y: 200 }, coords: { lat: 11.9631, lng: 121.925 },
+    coords: { lat: 11.9631, lng: 121.925 },
   },
   {
     id: 'prisma', name: 'Prisma', subtitle: 'Cocktail bar in Station 2, Boracay', address: 'Station 2, Main Road Boracay',
@@ -195,32 +193,30 @@ export const places: Place[] = [
       { icon: 'cocktail', label: 'Signature Cocktails' }, { icon: 'music', label: 'Live DJ on Weekends' },
       { icon: 'ac', label: 'Air-conditioned Lounge' }, { icon: 'wifi', label: 'Free Wi-Fi' },
     ],
-    pin: { x: 306, y: 408 }, coords: { lat: 11.9585, lng: 121.9268 },
+    coords: { lat: 11.9585, lng: 121.9268 },
   },
   {
     id: 'secret-beach', name: 'Secret Beach', subtitle: 'Hidden cove in Malay, Aklan', address: 'Malay, Aklan',
     priceMin: 500, priceMax: 1500, perPax: 500, rating: 4.0, hours: 'Day and Night', images: range('places/secret', 5),
     description: 'A quiet cove tucked behind the rocks, reachable on foot at low tide. Clear water, rock arches and almost nobody around.',
     amenities: [{ icon: 'waves', label: 'Snorkeling Spot' }, { icon: 'camera', label: 'Photo Spots' }, { icon: 'sun', label: 'Sunset Views' }],
-    pin: { x: 1127, y: 431 }, coords: { lat: 11.979, lng: 121.9137 },
+    coords: { lat: 11.979, lng: 121.9137 },
   },
   {
     id: 'cagban-beach', name: 'Cagban Beach', subtitle: 'Beach by the jetty port, Malay, Aklan', address: 'Malay, Aklan',
     priceMin: 500, priceMax: 1500, perPax: 500, rating: 4.2, hours: 'Day and Night', images: range('places/cagban', 5),
     description: 'The first beach you see when you arrive. Calm water, outrigger boats and some of the best sunsets on the island.',
     amenities: [{ icon: 'boat', label: 'Boat Rentals' }, { icon: 'sun', label: 'Sunset Views' }, { icon: 'umbrella', label: 'Beach Loungers' }],
-    pin: { x: 490, y: 871 }, coords: { lat: 11.9441, lng: 121.933 },
+    coords: { lat: 11.9441, lng: 121.933 },
   },
   {
     id: 'tambisaan-beach', name: 'Tambisaan Beach', subtitle: 'Snorkeling beach on Jetty Port Rd', address: 'Jetty Port Rd, Aklan',
     priceMin: 1000, priceMax: 1300, perPax: 1000, rating: 4.3, hours: 'Day and Night', images: range('places/tambisaan', 4),
     description: 'A laid-back beach on the east side known for its coral garden. Bring a mask: the reef starts a few metres from shore.',
     amenities: [{ icon: 'waves', label: 'Coral Garden' }, { icon: 'boat', label: 'Kayak Rentals' }, { icon: 'palm', label: 'Shaded Huts' }],
-    pin: { x: 402, y: 779 }, coords: { lat: 11.9487, lng: 121.9391 },
+    coords: { lat: 11.9487, lng: 121.9391 },
   },
 ]
-
-export const MAP = { src: img('map/boracay.png'), width: 1386, height: 918, startX: 513, startY: 193 }
 
 export const peso = (n: number) => '₱' + n.toLocaleString('en-PH')
 

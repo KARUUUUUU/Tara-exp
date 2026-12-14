@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Avatar, BackButton, Carousel, HostLine, Screen, Toast, useBump, useDesktop } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { MapView } from '../components/Map'
+import { MapView } from '../components/LazyMap'
 import { useStore } from '../store'
 import { dateRange, peso, places, type Amenity, type TaraEvent } from '../data'
 

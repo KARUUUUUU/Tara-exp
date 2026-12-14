@@ -1,27 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
+import { LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl, type MapOptions } from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+// MapLibre decodes tiles in a web worker loaded from its own file; let Vite serve and fingerprint it.
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { Icon } from './Icon'
 import type { LatLng } from '../data'
 
-// Real maps: OpenStreetMap tiles drawn by Leaflet, and OpenStreetMap's Nominatim
-// service to turn text into places and pins back into addresses. Both are free and
-// need no API key. Nominatim asks for at most one request a second and no
-// search-as-you-type, so searches run on Enter or the search button only.
+// Real 3D maps, free and with no API key:
+//   - MapLibre draws the map with WebGL, so it can tilt, rotate and show 3D.
+//   - OpenFreeMap serves OpenStreetMap data as vector tiles, with 3D buildings.
+//   - Terrain heights come from the public AWS "Terrain Tiles" dataset.
+//   - Nominatim (OpenStreetMap) turns text into places and pins back into addresses.
+//     It asks for at most one request a second and no search-as-you-type, so
+//     searches run on Enter or the search button only.
 
-const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>'
-const PH_CENTER: LatLng = { lat: 12.3, lng: 122.6 } // the whole Philippines at zoom 5
+const STYLE = 'https://tiles.openfreemap.org/styles/liberty'
+const TERRAIN_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
+const TERRAIN_CREDIT = 'Terrain: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">Mapzen / AWS</a>'
+const PH_CENTER: LatLng = { lat: 12.3, lng: 122.6 } // the whole Philippines
+const TILT = 55
 
-const pinIcon = L.divIcon({
-  className: '',
-  html: `<div style="transform:translate(-50%,-100%);width:30px;height:40px;position:relative">
-    <svg viewBox="0 0 24 32" width="30" height="40" style="filter:drop-shadow(0 2px 2px rgb(0 0 0/.35))">
-      <path d="M12 0C5.4 0 0 5.4 0 12c0 9 12 20 12 20s12-11 12-20C24 5.4 18.6 0 12 0z" fill="#ebb923" stroke="#000" stroke-width="1"/>
-      <circle cx="12" cy="12" r="4.5" fill="white"/>
-    </svg></div>`,
-  iconSize: [0, 0],
-})
+setWorkerUrl(workerUrl)
+
+const round6 = (n: number) => +n.toFixed(6)
 
 // ---- Nominatim -------------------------------------------------------------
 
@@ -65,46 +66,145 @@ async function addressAt(c: LatLng): Promise<Spot | null> {
   return p.error ? null : { ...toSpot(p), coords: c }
 }
 
-// ---- Leaflet hook ----------------------------------------------------------
+// ---- MapLibre hook ---------------------------------------------------------
 
-function useLeaflet(el: React.RefObject<HTMLDivElement | null>, opts: { interactive: boolean }) {
-  const [map, setMap] = useState<L.Map | null>(null)
+/** Hills and mountains rise, with soft shading so the shape of the land reads even from above. */
+function addTerrain(map: MapLibre) {
+  if (map.getSource('terrain')) return
+  const dem = { type: 'raster-dem' as const, tiles: [TERRAIN_TILES], tileSize: 256, maxzoom: 14, encoding: 'terrarium' as const }
+  map.addSource('terrain', { ...dem, attribution: TERRAIN_CREDIT })
+  map.addSource('hillshade', dem) // its own copy, as MapLibre recommends for terrain + hillshade
+  // shade under the labels and buildings
+  const firstSymbol = map.getStyle().layers.find((l) => l.type === 'symbol')?.id
+  map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'hillshade', paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#5a4a20' } }, firstSymbol)
+  map.setTerrain({ source: 'terrain', exaggeration: 1.5 })
+}
+
+type Status = 'loading' | 'ready' | 'failed'
+
+/** A MapLibre map in `el`, with terrain once the style has loaded. */
+function useMapLibre(el: React.RefObject<HTMLDivElement | null>, options: Omit<MapOptions, 'container' | 'style'>, { zoomButtons = true } = {}) {
+  const [map, setMap] = useState<MapLibre | null>(null)
+  const [status, setStatus] = useState<Status>('loading')
+  const opts = useRef({ ...options, zoomButtons }) // first render's options; the map is built once
   useEffect(() => {
     if (!el.current) return
-    const m = L.map(el.current, {
-      center: [PH_CENTER.lat, PH_CENTER.lng], zoom: 5, attributionControl: true,
-      scrollWheelZoom: false, dragging: opts.interactive || !L.Browser.mobile, zoomControl: true,
-    })
-    L.tileLayer(TILES, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(m)
-    // Leaflet measures its box once; keep it right when the layout changes size.
-    const ro = new ResizeObserver(() => m.invalidateSize())
+    let m: MapLibre
+    const { zoomButtons: showZoom, ...mapOptions } = opts.current
+    try {
+      m = new MapLibre({
+        container: el.current, style: STYLE, center: [PH_CENTER.lng, PH_CENTER.lat], zoom: 4.5,
+        maxPitch: 75, attributionControl: { compact: true }, ...mapOptions,
+      })
+    } catch (err) {
+      // no WebGL (very old phones, some locked-down browsers)
+      console.error(err); setStatus('failed'); return
+    }
+    m.addControl(new NavigationControl({ visualizePitch: true, showCompass: true, showZoom }), 'bottom-right')
+    // The free style names a few shop/POI icons its sprite doesn't have; draw those as nothing instead of warning.
+    m.setMissingStyleImageResolver((id) => { if (!m.hasImage(id)) m.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }) })
+    m.on('load', () => { try { addTerrain(m) } catch (err) { console.error(err) } setStatus('ready') })
+    m.on('error', (e) => console.warn('map:', e.error?.message ?? e))
+    const ro = new ResizeObserver(() => m.resize())
     ro.observe(el.current)
     setMap(m)
     return () => { ro.disconnect(); m.remove(); setMap(null) }
-  }, [el, opts.interactive])
-  return map
+  }, [el])
+  return { map, status }
+}
+
+function pinElement(name?: string) {
+  const el = document.createElement('div')
+  el.className = 'tara-pin'
+  el.innerHTML = `<div class="tara-pin-drop"><svg width="34" height="42" viewBox="0 0 34 42" aria-hidden="true">
+      <path d="M17 1C8.2 1 1 8 1 16.6 1 28 17 41 17 41s16-13 16-24.4C33 8 25.8 1 17 1z" fill="#EBB923" stroke="#fff" stroke-width="2"/>
+      <circle cx="17" cy="16" r="6" fill="#fff"/></svg></div>`
+  if (name) { const label = document.createElement('span'); label.textContent = name; el.appendChild(label) }
+  return el
+}
+
+function youAreHere() {
+  const el = document.createElement('div')
+  el.className = 'tara-you'
+  el.setAttribute('aria-label', 'You are here')
+  return el
+}
+
+/** Show the user on the map and fly there. */
+function locateOn(map: MapLibre, dot: React.MutableRefObject<Marker | null>, say: (s: string | null) => void, then?: (c: LatLng) => void) {
+  if (!navigator.geolocation) { say('Your browser can’t share your location'); return }
+  say('Finding you…')
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      const c = { lat: round6(p.coords.latitude), lng: round6(p.coords.longitude) }
+      dot.current?.remove()
+      dot.current = new Marker({ element: youAreHere() }).setLngLat([c.lng, c.lat]).addTo(map)
+      say(null)
+      if (then) then(c)
+      else map.flyTo({ center: [c.lng, c.lat], zoom: 15, pitch: map.getPitch() })
+    },
+    (err) => say(err.code === err.PERMISSION_DENIED ? 'Location is blocked. Allow it in your browser settings.' : 'Couldn’t find your location'),
+    { enableHighAccuracy: true, timeout: 10000 },
+  )
+}
+
+function MapFailed() {
+  return (
+    <div className="absolute inset-0 z-[3] grid place-items-center p-4 bg-surface text-center text-[10px] text-muted">
+      This device or browser can’t show the 3D map (it needs WebGL).
+    </div>
+  )
+}
+
+/** Small round buttons floating on the map. */
+function MapButton({ label, onClick, children, active }: { label: string; onClick: () => void; children: React.ReactNode; active?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={active}
+      className={`press-deep grid place-items-center size-9 rounded-full shadow-card text-[11px] font-bold ${active ? 'bg-brand text-ink' : 'bg-white text-brand hover:bg-cream'}`}>
+      {children}
+    </button>
+  )
+}
+
+/** Flat ↔ tilted. */
+function useTilt(map: MapLibre | null, initial: boolean) {
+  const [tilted, setTilted] = useState(initial)
+  useEffect(() => {
+    if (!map) return
+    const sync = () => setTilted(map.getPitch() > 5)
+    map.on('pitchend', sync)
+    return () => { map.off('pitchend', sync) }
+  }, [map])
+  const toggle = () => map?.easeTo({ pitch: tilted ? 0 : TILT, bearing: tilted ? 0 : map.getBearing(), duration: 700 })
+  return { tilted, toggle }
 }
 
 // ---- Read-only map ---------------------------------------------------------
 
-/** A map with one pin, for the event page. */
+/** A tilted 3D map with one pin, for the event page. */
 export function MapView({ coords, className = '' }: { coords: LatLng; className?: string }) {
   const ref = useRef<HTMLDivElement>(null)
-  const map = useLeaflet(ref, { interactive: false })
+  // two fingers / ctrl+scroll to move it, so it doesn't trap the page's scrolling
+  const { map, status } = useMapLibre(ref, { center: [coords.lng, coords.lat], zoom: 14, pitch: TILT, bearing: -20, cooperativeGestures: true }, { zoomButtons: false })
+  const tilt = useTilt(map, true)
   useEffect(() => {
     if (!map) return
-    map.setView([coords.lat, coords.lng], 14)
-    const mk = L.marker([coords.lat, coords.lng], { icon: pinIcon, keyboard: false }).addTo(map)
+    map.jumpTo({ center: [coords.lng, coords.lat] })
+    const mk = new Marker({ element: pinElement(), anchor: 'bottom' }).setLngLat([coords.lng, coords.lat]).addTo(map)
     return () => { mk.remove() }
   }, [map, coords.lat, coords.lng])
   const directions = `https://www.openstreetmap.org/directions?to=${coords.lat}%2C${coords.lng}`
   return (
-    <div className={`relative isolate overflow-hidden rounded-[8px] border border-line ${className}`}>
-      <div ref={ref} className="absolute inset-0" />
-      <a href={directions} target="_blank" rel="noreferrer"
-        className="absolute right-2 top-2 z-[500] px-2.5 py-1 rounded-full bg-white/95 shadow text-[10px] font-medium text-brand hover:bg-white">
-        Directions
-      </a>
+    <div className={`relative isolate overflow-hidden rounded-[8px] border border-line bg-surface ${className}`}>
+      <div ref={ref} style={{ position: 'absolute', inset: 0 }} />
+      {status === 'failed' && <MapFailed />}
+      <div className="absolute right-2 top-2 z-[2] flex items-center gap-1.5">
+        <MapButton label={tilt.tilted ? 'Flat view' : '3D view'} onClick={tilt.toggle} active={tilt.tilted}>3D</MapButton>
+        <a href={directions} target="_blank" rel="noreferrer"
+          className="h-9 px-3 grid place-items-center rounded-full bg-white shadow-card text-[10px] font-medium text-brand hover:bg-cream">
+          Directions
+        </a>
+      </div>
     </div>
   )
 }
@@ -118,13 +218,17 @@ export function MapView({ coords, className = '' }: { coords: LatLng; className?
 export function LocationPicker({ address, coords, onChange, suggestions }: {
   address: string
   coords?: LatLng
-  /** coords is undefined when the text was typed by hand and no longer matches the pin */
   onChange: (next: { address: string; region?: string; coords?: LatLng }) => void
   suggestions?: { label: string; address: string; coords: LatLng }[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const map = useLeaflet(ref, { interactive: true })
-  const marker = useRef<L.Marker | null>(null)
+  const { map, status: mapStatus } = useMapLibre(ref, {
+    ...(coords ? { center: [coords.lng, coords.lat], zoom: 15 } : {}),
+    pitch: 30, cooperativeGestures: true,
+  }, { zoomButtons: false })
+  const tilt = useTilt(map, true)
+  const marker = useRef<Marker | null>(null)
+  const dot = useRef<Marker | null>(null)
   const [results, setResults] = useState<Spot[] | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -133,11 +237,11 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
   useEffect(() => { onChangeRef.current = onChange; addressRef.current = address })
 
   // Drop a pin somewhere and look up its address.
-  const pinAt = useRef(async (_c: LatLng, _zoom?: number) => {})
+  const pinAt = useRef(async (_c: LatLng, _fly?: boolean) => {})
   useEffect(() => {
-    pinAt.current = async (c, zoom) => {
+    pinAt.current = async (c, fly) => {
       if (!map) return
-      if (zoom) map.setView([c.lat, c.lng], zoom)
+      if (fly) map.flyTo({ center: [c.lng, c.lat], zoom: 16, pitch: map.getPitch() })
       onChangeRef.current({ address: addressRef.current, coords: c }) // pin first, address when it arrives
       setStatus('Finding the address…')
       try {
@@ -154,7 +258,7 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
   // Tapping the map drops the pin.
   useEffect(() => {
     if (!map) return
-    const click = (e: L.LeafletMouseEvent) => pinAt.current({ lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) })
+    const click = (e: { lngLat: { lat: number; lng: number } }) => pinAt.current({ lat: round6(e.lngLat.lat), lng: round6(e.lngLat.lng) })
     map.on('click', click)
     return () => { map.off('click', click) }
   }, [map])
@@ -165,16 +269,16 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
     if (!map) return
     if (lat === undefined || lng === undefined) { marker.current?.remove(); marker.current = null; return }
     if (!marker.current) {
-      const mk = L.marker([lat, lng], { icon: pinIcon, draggable: true, autoPan: true }).addTo(map)
-      mk.on('dragend', () => { const p = mk.getLatLng(); pinAt.current({ lat: +p.lat.toFixed(6), lng: +p.lng.toFixed(6) }) })
+      const mk = new Marker({ element: pinElement(), anchor: 'bottom', draggable: true }).setLngLat([lng, lat]).addTo(map)
+      mk.on('dragend', () => { const p = mk.getLngLat(); pinAt.current({ lat: round6(p.lat), lng: round6(p.lng) }) })
       marker.current = mk
-      map.setView([lat, lng], Math.max(map.getZoom(), 14))
+      map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15), pitch: map.getPitch() })
     } else {
-      marker.current.setLatLng([lat, lng])
-      if (!map.getBounds().pad(-0.1).contains([lat, lng])) map.panTo([lat, lng])
+      marker.current.setLngLat([lng, lat])
+      if (!map.getBounds().contains([lng, lat])) map.easeTo({ center: [lng, lat] })
     }
   }, [map, lat, lng])
-  useEffect(() => () => { marker.current = null }, [map])
+  useEffect(() => () => { marker.current = null; dot.current = null }, [map])
 
   const search = async () => {
     const q = address.trim()
@@ -194,18 +298,10 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
   const choose = (s: Spot) => {
     setResults(null); setStatus(null)
     onChange({ address: s.address, region: s.region || undefined, coords: s.coords })
-    map?.setView([s.coords.lat, s.coords.lng], 15)
+    map?.flyTo({ center: [s.coords.lng, s.coords.lat], zoom: 16, pitch: map.getPitch() })
   }
 
-  const locate = () => {
-    if (!navigator.geolocation) { setStatus('Your browser can’t share your location'); return }
-    setStatus('Finding you…')
-    navigator.geolocation.getCurrentPosition(
-      (p) => pinAt.current({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) }, 16),
-      (err) => setStatus(err.code === err.PERMISSION_DENIED ? 'Location is blocked. Allow it in your browser, or tap the map.' : 'Couldn’t find your location. Tap the map instead.'),
-      { enableHighAccuracy: true, timeout: 10000 },
-    )
-  }
+  const locate = () => { if (map) locateOn(map, dot, setStatus, (c) => pinAt.current(c, true)) }
 
   return (
     <div className="space-y-2">
@@ -238,21 +334,105 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
         </ul>
       )}
 
-      <div className="relative isolate h-[200px] lg:h-[240px] rounded-[6px] border border-brand overflow-hidden">
-        <div ref={ref} className="absolute inset-0 cursor-crosshair" />
-        <button type="button" onClick={locate}
-          className="press-deep absolute right-2 top-2 z-[500] flex items-center gap-1 h-6 px-2.5 rounded-full bg-white shadow text-[9px] font-medium text-brand hover:bg-cream">
-          <Icon name="locate" size={12} />Use my location
-        </button>
-        {!coords && (
-          <span className="pointer-events-none absolute left-1/2 bottom-6 -translate-x-1/2 z-[500] px-2.5 py-1 rounded-full bg-ink/75 text-white text-[9px] whitespace-nowrap">
+      <div className="relative isolate h-[220px] lg:h-[260px] rounded-[6px] border border-brand overflow-hidden bg-surface">
+        <div ref={ref} style={{ position: 'absolute', inset: 0 }} />
+        {mapStatus === 'failed' && <MapFailed />}
+        <div className="absolute right-2 top-2 z-[2] flex items-center gap-1.5">
+          <MapButton label={tilt.tilted ? 'Flat view' : '3D view'} onClick={tilt.toggle} active={tilt.tilted}>3D</MapButton>
+          <button type="button" onClick={locate}
+            className="press-deep flex items-center gap-1 h-9 px-3 rounded-full bg-white shadow-card text-[10px] font-medium text-brand hover:bg-cream">
+            <Icon name="locate" size={13} />Use my location
+          </button>
+        </div>
+        {!coords && mapStatus !== 'failed' && (
+          <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[2] px-2.5 py-1 rounded-full bg-ink/75 text-white text-[9px] whitespace-nowrap">
             Tap the map to drop a pin
           </span>
         )}
       </div>
       <p className={`text-[8px] ${status ? 'text-ink' : 'text-muted'}`} aria-live="polite">
-        {status ?? (coords ? 'Drag the pin to move it. Joiners will see this spot on the event page.' : 'Pin the meeting point so joiners know where to go.')}
+        {status ?? (coords ? 'Drag the pin to move it. Joiners will see this spot on the event page.' : 'Pin the meeting point so joiners know where to go. Move the map with two fingers.')}
       </p>
+    </div>
+  )
+}
+
+// ---- Explore ---------------------------------------------------------------
+
+export type MapPlace = { id: string; name: string; coords: LatLng }
+
+/**
+ * The Explore map: every place as a labelled pin on a tilted 3D map. Selecting
+ * one flies to it and leaves room for the card over the bottom of the map.
+ */
+export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3, className = 'relative' }: {
+  places: MapPlace[]
+  selectedId: string | null
+  onSelect: (id: string) => void
+  /** where the selected pin should sit, as a fraction of the map's height from the top */
+  cardFraction?: number
+  /** position and size it; defaults to relative */
+  className?: string
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const bounds = places.length ? places.reduce((b, p) => b.extend([p.coords.lng, p.coords.lat]), new LngLatBounds()) : undefined
+  const { map, status } = useMapLibre(ref, { bounds, fitBoundsOptions: { padding: 60, maxZoom: 15 }, pitch: 0 })
+  const tilt = useTilt(map, false)
+  const markers = useRef(new Map<string, Marker>())
+  const dot = useRef<Marker | null>(null)
+  const onSelectRef = useRef(onSelect)
+  useEffect(() => { onSelectRef.current = onSelect })
+  const [say, setSay] = useState<string | null>(null)
+
+  // Once the map is in, tilt into 3D (unless a place is already open, which flies there instead).
+  const selectedRef = useRef(selectedId)
+  useEffect(() => { selectedRef.current = selectedId })
+  useEffect(() => {
+    if (!map || status !== 'ready' || selectedRef.current) return
+    map.easeTo({ pitch: TILT, bearing: -15, duration: 1400 })
+  }, [map, status])
+
+  const key = places.map((p) => `${p.id}@${p.coords.lat},${p.coords.lng}`).join('|')
+  useEffect(() => {
+    if (!map) return
+    const all = markers.current
+    places.forEach((p, i) => {
+      const el = pinElement(p.name)
+      el.style.setProperty('--drop-delay', `${120 + i * 90}ms`)
+      el.setAttribute('role', 'button'); el.setAttribute('aria-label', p.name); el.tabIndex = 0
+      el.addEventListener('click', (e) => { e.stopPropagation(); onSelectRef.current(p.id) })
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') onSelectRef.current(p.id) })
+      all.set(p.id, new Marker({ element: el, anchor: 'bottom' }).setLngLat([p.coords.lng, p.coords.lat]).addTo(map))
+    })
+    return () => { all.forEach((m) => m.remove()); all.clear() }
+  }, [map, key]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Highlight the selected pin and fly to it, above the card.
+  useEffect(() => {
+    if (!map) return
+    markers.current.forEach((mk, id) => {
+      const el = mk.getElement()
+      el.classList.toggle('is-on', id === selectedId)
+      el.style.zIndex = id === selectedId ? '2' : ''
+    })
+    const p = places.find((x) => x.id === selectedId)
+    if (!p) return
+    const h = map.getContainer().clientHeight
+    map.flyTo({
+      center: [p.coords.lng, p.coords.lat], zoom: Math.max(map.getZoom(), 16), pitch: TILT,
+      offset: [0, (cardFraction - 0.5) * h], duration: 1100, essential: true,
+    })
+  }, [map, selectedId, key, cardFraction]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className={`isolate bg-surface ${className}`}>
+      <div ref={ref} style={{ position: 'absolute', inset: 0 }} />
+      {status === 'failed' && <MapFailed />}
+      <div className="absolute right-3 top-3 z-[2] flex flex-col items-end gap-2">
+        <MapButton label="Show my location" onClick={() => map && locateOn(map, dot, setSay)}><Icon name="locate" size={18} /></MapButton>
+        <MapButton label={tilt.tilted ? 'Flat view' : '3D view'} onClick={tilt.toggle} active={tilt.tilted}>3D</MapButton>
+      </div>
+      {say && <p className="absolute right-14 top-4 z-[2] px-2.5 py-1 rounded-full bg-ink/80 text-white text-[10px]">{say}</p>}
     </div>
   )
 }

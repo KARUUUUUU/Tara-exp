@@ -94,3 +94,17 @@ button:not(:disabled):active, a:active, label:has(> input[type="radio"]):active 
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
   button:active, a:active { scale: 1 !important; }
 }
+
+/* Map pins (MapLibre markers: MapLibre owns the marker's own transform, so animate inside it) */
+.tara-pin { cursor: pointer; line-height: 0; }
+.tara-pin-drop { animation: pin-drop 480ms var(--ease-out) both; animation-delay: var(--drop-delay, 0ms); }
+.tara-pin svg { transition: scale .3s cubic-bezier(.34,1.56,.64,1); transform-origin: bottom center; filter: drop-shadow(0 2px 2px rgb(0 0 0 / .3)); }
+.tara-pin:hover svg { scale: 1.1; }
+.tara-pin.is-on svg { scale: 1.25; }
+.tara-pin span { position: absolute; left: 50%; top: 100%; translate: -50% 2px; white-space: nowrap; line-height: 1.2; font: 700 11px var(--font-sans); color: #000; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.tara-you { width: 16px; height: 16px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 6px rgb(37 99 235 / .25); }
+.maplibregl-ctrl-group { border-radius: 10px !important; }
+/* keep the map credits visible (OpenStreetMap asks for that) but small */
+.maplibregl-ctrl-attrib { font-size: 8px; line-height: 1.3; }
+.maplibregl-ctrl-attrib.maplibregl-compact { min-height: 18px; padding: 1px 22px 1px 6px !important; }
+.maplibregl-ctrl-attrib-button { width: 18px !important; height: 18px !important; background-size: 14px !important; }
