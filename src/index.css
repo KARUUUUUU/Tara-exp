@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* dark: variants follow the .dark class on <html> (set by src/theme.ts), not only the OS setting */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Design tokens pulled from the Figma file "Tara Prototype Design" */
 @theme {
   --color-brand: #ebb923;
@@ -10,6 +13,10 @@
   --color-muted: #949494;
   --color-line: #e0e0e0;
   --color-surface: #f5f5f5;
+  /* page and card background (white in light mode) */
+  --color-paper: #ffffff;
+  /* behind the phone frame on tablets */
+  --color-backdrop: #e9e6da;
 
   --font-sans: "Helvetica Neue", Helvetica, "Roboto", Arial, system-ui, sans-serif;
   --font-roboto: "Roboto", "Helvetica Neue", Arial, sans-serif;
@@ -18,8 +25,23 @@
   --shadow-pill: 0 2px 6px rgb(0 0 0 / 0.18);
 }
 
+/* Dark mode: same tokens, night values. Brand yellow stays; text on it uses text-black. */
+.dark {
+  color-scheme: dark;
+  --color-ink: #f1ece0;
+  --color-paper: #171612;
+  --color-cream: #27241d;
+  --color-surface: #211f1a;
+  --color-line: #3a362d;
+  --color-muted: #948e81;
+  --color-brand-soft: #3d3316;
+  --color-backdrop: #0d0c0a;
+  --shadow-card: 0 2px 10px rgb(0 0 0 / 0.5);
+  --shadow-pill: 0 2px 8px rgb(0 0 0 / 0.55);
+}
+
 html, body, #root { height: 100%; }
-body { margin: 0; background: #e9e6da; color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--color-backdrop); color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -102,6 +124,13 @@ button:not(:disabled):active, a:active, label:has(> input[type="radio"]):active 
 .tara-pin:hover svg { scale: 1.1; }
 .tara-pin.is-on svg { scale: 1.25; }
 .tara-pin span { position: absolute; left: 50%; top: 100%; translate: -50% 2px; white-space: nowrap; line-height: 1.2; font: 700 11px var(--font-sans); color: #000; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.dark .tara-pin span { color: #f6f1e4; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; }
+/* map controls in dark mode */
+.dark .maplibregl-ctrl-group, .dark .maplibregl-ctrl-attrib.maplibregl-compact, .dark .maplibregl-ctrl-attrib { background: rgb(23 22 18 / .92); }
+.dark .maplibregl-ctrl-group:not(:empty) { box-shadow: 0 0 0 1px #3a362d; }
+.dark .maplibregl-ctrl-group button + button { border-top-color: #3a362d; }
+.dark .maplibregl-ctrl button .maplibregl-ctrl-icon, .dark .maplibregl-ctrl-attrib-button { filter: invert(1); }
+.dark .maplibregl-ctrl-attrib, .dark .maplibregl-ctrl-attrib-inner, .dark .maplibregl-ctrl-attrib a { color: #c9c2b2; }
 .tara-you { width: 16px; height: 16px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 6px rgb(37 99 235 / .25); }
 .maplibregl-ctrl-group { border-radius: 10px !important; }
 /* keep the map credits visible (OpenStreetMap asks for that) but small */

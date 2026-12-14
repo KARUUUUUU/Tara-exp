@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl, type ExpressionSpecification, type MapOptions } from 'maplibre-gl'
+import {
+  LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl,
+  type ExpressionSpecification, type LayerSpecification, type LightSpecification, type MapOptions, type SkySpecification, type StyleSpecification,
+} from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // MapLibre decodes tiles in a web worker loaded from its own file; let Vite serve and fingerprint it.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { Icon } from './Icon'
 import type { LatLng } from '../data'
+import { useTheme } from '../theme'
 
 // Real 3D maps, free and with no API key:
 //   - MapLibre draws the map with WebGL, so it can tilt, rotate and show 3D.
@@ -66,19 +70,65 @@ async function addressAt(c: LatLng): Promise<Spot | null> {
   return p.error ? null : { ...toSpot(p), coords: c }
 }
 
-// ---- MapLibre hook ---------------------------------------------------------
+// ---- Map style -------------------------------------------------------------
+//
+// We fetch OpenFreeMap's "Liberty" style once and build Tara's version of it:
+// terrain, hill shading, a tree texture on forests, warm 3D buildings, and light
+// and sky that follow the sun. In dark mode the same style is recoloured for
+// night, so 3D buildings, terrain and trees are kept. Switching modes swaps the
+// style in place (MapLibre only applies what changed).
 
-/** Hills and mountains rise, with soft shading so the shape of the land reads even from above. */
-function addTerrain(map: MapLibre) {
-  if (map.getSource('terrain')) return
-  const dem = { type: 'raster-dem' as const, tiles: [TERRAIN_TILES], tileSize: 256, maxzoom: 14, encoding: 'terrarium' as const }
-  map.addSource('terrain', { ...dem, attribution: TERRAIN_CREDIT })
-  map.addSource('hillshade', dem) // its own copy, as MapLibre recommends for terrain + hillshade
-  // shade under the labels and buildings
-  const firstSymbol = map.getStyle().layers.find((l) => l.type === 'symbol')?.id
-  map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'hillshade', paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#5a4a20' } }, firstSymbol)
-  map.setTerrain({ source: 'terrain', exaggeration: 1.5 })
+let base: Promise<StyleSpecification> | null = null
+function baseStyle() {
+  base ??= fetch(STYLE)
+    .then((r) => { if (!r.ok) throw new Error(`Map style failed (${r.status})`); return r.json() as Promise<StyleSpecification> })
+    .catch((err) => { base = null; throw err }) // try again next time
+  return base
 }
+
+// -- colour helpers (for the dark recolour)
+
+const probe = document.createElement('canvas').getContext('2d')!
+const COLOR_RE = /^\s*(#|rgba?\(|hsla?\(|white$|black$)/i
+
+function parseColor(s: string): [number, number, number, number] | null {
+  if (!COLOR_RE.test(s)) return null
+  probe.fillStyle = '#010203'
+  probe.fillStyle = s
+  const v = String(probe.fillStyle)
+  if (v === '#010203' && !s.includes('010203')) return null
+  if (v.startsWith('#')) return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16), 1]
+  const m = v.match(/[\d.]+/g)
+  return m ? [+m[0], +m[1], +m[2], m[3] !== undefined ? +m[3] : 1] : null
+}
+
+/** Light colours go dark and dark ones go light, keeping their hue: a night version of the same map. */
+function nightColor(s: string) {
+  const c = parseColor(s)
+  if (!c) return s
+  const [r, g, b] = [c[0] / 255, c[1] / 255, c[2] / 255]
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
+  const hue = d === 0 ? 0 : max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  const L = 0.09 + (1 - l) * 0.8, S = sat * (0.72 - 0.34 * sat) // vivid colours get muted most (water, sand)
+  const C = (1 - Math.abs(2 * L - 1)) * S, X = C * (1 - Math.abs((hue % 2) - 1)), m = L - C / 2
+  const [r1, g1, b1] = hue < 1 ? [C, X, 0] : hue < 2 ? [X, C, 0] : hue < 3 ? [0, C, X] : hue < 4 ? [0, X, C] : hue < 5 ? [X, 0, C] : [C, 0, X]
+  const to = (v: number) => Math.round(Math.min(1, Math.max(0, v + m)) * 255)
+  return `rgba(${to(r1)}, ${to(g1)}, ${to(b1)}, ${c[3]})`
+}
+
+/** Recolour every colour inside a paint value, including inside expressions. */
+function recolor(v: unknown): unknown {
+  if (typeof v === 'string') return nightColor(v)
+  if (Array.isArray(v)) return v.map(recolor)
+  if (v && typeof v === 'object' && 'stops' in v) {
+    const f = v as { stops: [unknown, unknown][] }
+    return { ...f, stops: f.stops.map(([z, c]) => [z, recolor(c)]) }
+  }
+  return v
+}
+
+// -- sun
 
 /** Where the sun is, in degrees: azimuth clockwise from north, altitude above the horizon. */
 function sunAt(date: Date, lat: number, lng: number) {
@@ -97,53 +147,100 @@ function sunAt(date: Date, lat: number, lng: number) {
 }
 
 /** Light and sky for the real local time where the map is looking: day, golden hour or night. */
-function applySun(map: MapLibre) {
-  const c = map.getCenter()
-  const { azimuth, altitude } = sunAt(new Date(), c.lat, c.lng)
+function sunLook(at: LatLng, dark: boolean): { light: LightSpecification; sky: SkySpecification } {
+  const { azimuth, altitude } = sunAt(new Date(), at.lat, at.lng)
   const phase = altitude < -6 ? 'night' : altitude < 12 ? 'golden' : 'day'
-  const look = {
+  const look = (dark ? {
+    day: { light: '#fff1d6', intensity: 0.3, sky: '#1d2b44', horizon: '#3d4660', fog: '#24231f' },
+    golden: { light: '#ffcf9a', intensity: 0.32, sky: '#2a2c48', horizon: '#6b4d47', fog: '#2a2420' },
+    night: { light: '#c9d2ff', intensity: 0.25, sky: '#0e1528', horizon: '#26304a', fog: '#1b1c22' },
+  } : {
     day: { light: '#fff3dc', intensity: 0.4, sky: '#7cbcf0', horizon: '#e9f4fb', fog: '#eef2ee' },
     golden: { light: '#ffdcb0', intensity: 0.42, sky: '#88a9d8', horizon: '#ffd09a', fog: '#f8e2c6' },
     night: { light: '#e4e7ff', intensity: 0.32, sky: '#253a63', horizon: '#7f8db5', fog: '#c9cfe0' },
-  }[phase]
+  })[phase]
   // the light sits where the sun is (at night, a soft moonlight from above)
   const polar = phase === 'night' ? 40 : Math.min(80, Math.max(15, 90 - altitude))
-  map.setLight({ anchor: 'map', position: [1.3, phase === 'night' ? 200 : azimuth, polar], color: look.light, intensity: look.intensity })
-  map.setSky({
-    'sky-color': look.sky, 'horizon-color': look.horizon, 'fog-color': look.fog,
-    'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.7, 'atmosphere-blend': 0,
-  })
+  return {
+    light: { anchor: 'map', position: [1.3, phase === 'night' ? 200 : azimuth, polar], color: look.light, intensity: look.intensity },
+    sky: {
+      'sky-color': look.sky, 'horizon-color': look.horizon, 'fog-color': look.fog,
+      'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.7, 'atmosphere-blend': 0,
+    },
+  }
 }
 
-/** Warmer buildings that darken with height, and a green canopy over woods and forests. */
-function dressUp(map: MapLibre) {
+function applySun(map: MapLibre, dark: boolean) {
+  const c = map.getCenter()
+  const { light, sky } = sunLook({ lat: c.lat, lng: c.lng }, dark)
+  map.setLight(light)
+  map.setSky(sky)
+}
+
+// -- Tara's style
+
+const BUILDINGS = {
+  light: ['#f3ead8', '#e9d9b8', '#dcc497', '#cbae7c'],
+  dark: ['#3a362e', '#433d33', '#4d4537', '#584e3d'],
+}
+
+function taraStyle(from: StyleSpecification, dark: boolean, at: LatLng): StyleSpecification {
+  const s = structuredClone(from)
   const height: ExpressionSpecification = ['coalesce', ['get', 'render_height'], 0]
-  if (map.getLayer('building-3d')) {
-    map.setPaintProperty('building-3d', 'fill-extrusion-color', ['interpolate', ['linear'], height, 0, '#f3ead8', 15, '#e9d9b8', 40, '#dcc497', 100, '#cbae7c'])
-    map.setPaintProperty('building-3d', 'fill-extrusion-opacity', 0.95)
-    map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true) // darker at the base, like soft ground shadow
-  }
-  if (map.getLayer('building')) map.setPaintProperty('building', 'fill-color', '#ece2cc')
+  const layers: LayerSpecification[] = s.layers.map((layer) => {
+    const l = { ...layer, paint: { ...(layer as { paint?: Record<string, unknown> }).paint } } as LayerSpecification & { paint: Record<string, unknown> }
+    if (dark) {
+      for (const k of Object.keys(l.paint)) if (k.includes('color')) l.paint[k] = recolor(l.paint[k])
+      if (l.type === 'raster') { l.paint['raster-brightness-max'] = 0.35; l.paint['raster-saturation'] = -0.4 }
+      // the style's own textures (wetland etc.) are light images that can't be recoloured; just fade them
+      if (l.type === 'fill' && 'fill-pattern' in l.paint) l.paint['fill-opacity'] = 0.15
+    }
+    if (l.id === 'building-3d') {
+      const [a, b, c, d] = BUILDINGS[dark ? 'dark' : 'light']
+      // warm, a shade darker with height; vertical gradient darkens the base like a soft ground shadow
+      l.paint['fill-extrusion-color'] = ['interpolate', ['linear'], height, 0, a, 15, b, 40, c, 100, d]
+      l.paint['fill-extrusion-opacity'] = 0.95
+      l.paint['fill-extrusion-vertical-gradient'] = true
+    }
+    if (l.id === 'building') l.paint['fill-color'] = dark ? '#2a2720' : '#ece2cc'
+    return l
+  })
+
   // Forests: a tree texture draped over the terrain. (Raised canopy would be one flat slab
   // per forest, which flattens hills, so the trees are painted onto the ground instead.)
-  if (!map.getLayer('tree-canopy') && map.getSource('openmaptiles')) {
-    if (!map.hasImage('tara-trees')) map.addImage('tara-trees', treeTexture(), { pixelRatio: 2 })
-    const below = map.getLayer('building') ? 'building' : undefined
-    map.addLayer({
-      id: 'tree-canopy', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', minzoom: 12,
-      filter: ['==', ['get', 'class'], 'wood'],
-      paint: { 'fill-pattern': 'tara-trees', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0, 13.5, 0.9] },
-    }, below)
+  const trees: LayerSpecification = {
+    id: 'tree-canopy', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', minzoom: 12,
+    filter: ['==', ['get', 'class'], 'wood'],
+    paint: { 'fill-pattern': dark ? 'tara-trees-dark' : 'tara-trees', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0, 13.5, dark ? 0.75 : 0.9] },
+  }
+  // hill shading under the labels and buildings
+  const hillshade: LayerSpecification = {
+    id: 'hillshade', type: 'hillshade', source: 'hillshade',
+    paint: dark
+      ? { 'hillshade-exaggeration': 0.45, 'hillshade-shadow-color': '#000000', 'hillshade-highlight-color': 'rgba(255, 240, 210, 0.12)' }
+      : { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#5a4a20' },
+  }
+  const indexOf = (match: (l: LayerSpecification) => boolean) => { const i = layers.findIndex(match); return i < 0 ? layers.length : i }
+  layers.splice(indexOf((l) => l.id === 'building'), 0, trees)
+  layers.splice(indexOf((l) => l.type === 'symbol'), 0, hillshade)
+
+  const dem = { type: 'raster-dem' as const, tiles: [TERRAIN_TILES], tileSize: 256, maxzoom: 14, encoding: 'terrarium' as const }
+  const { light, sky } = sunLook(at, dark)
+  return {
+    ...s, layers, light, sky,
+    sources: { ...s.sources, terrain: { ...dem, attribution: TERRAIN_CREDIT }, hillshade: dem }, // hillshade gets its own copy, as MapLibre recommends
+    terrain: { source: 'terrain', exaggeration: 1.5 },
   }
 }
 
 /** A seamless tile of little round treetops, lit from the top-left, drawn in the browser. */
-function treeTexture() {
+function treeTexture(dark: boolean) {
   const size = 48
   const c = document.createElement('canvas')
   c.width = c.height = size
   const g = c.getContext('2d')!
-  g.fillStyle = '#9cc483'
+  const [ground, shade, top, edge] = dark ? ['#1f2b1a', 'rgba(0, 0, 0, .45)', '#4d7340', '#263f20'] : ['#9cc483', 'rgba(40, 70, 30, .35)', '#8fc46e', '#4f8a3c']
+  g.fillStyle = ground
   g.fillRect(0, 0, size, size)
   // [x, y, radius]: staggered so the repeat isn't obvious; trees crossing an edge are drawn on both sides
   const trees: [number, number, number][] = [[10, 11, 8], [33, 8, 7], [22, 27, 9], [44, 30, 7], [6, 38, 7], [31, 44, 8]]
@@ -151,10 +248,10 @@ function treeTexture() {
     for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
       const cx = x + dx, cy = y + dy
       if (cx + r + 3 < 0 || cx - r > size || cy + r + 3 < 0 || cy - r > size) continue
-      g.fillStyle = 'rgba(40, 70, 30, .35)' // shadow, down-right
+      g.fillStyle = shade // shadow, down-right
       g.beginPath(); g.arc(cx + 2.5, cy + 2.5, r, 0, Math.PI * 2); g.fill()
       const fill = g.createRadialGradient(cx - r / 3, cy - r / 3, r / 5, cx, cy, r)
-      fill.addColorStop(0, '#8fc46e'); fill.addColorStop(1, '#4f8a3c')
+      fill.addColorStop(0, top); fill.addColorStop(1, edge)
       g.fillStyle = fill
       g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill()
     }
@@ -162,42 +259,68 @@ function treeTexture() {
   return g.getImageData(0, 0, size, size)
 }
 
+// ---- MapLibre hook ---------------------------------------------------------
+
 type Status = 'loading' | 'ready' | 'failed'
 
-/** A MapLibre map in `el`, with terrain once the style has loaded. */
+/** A MapLibre map in `el`, in Tara's style, following light/dark mode. */
 function useMapLibre(el: React.RefObject<HTMLDivElement | null>, options: Omit<MapOptions, 'container' | 'style'>, { zoomButtons = true } = {}) {
   const [map, setMap] = useState<MapLibre | null>(null)
   const [status, setStatus] = useState<Status>('loading')
+  const { theme } = useTheme()
+  const dark = theme === 'dark'
+  const darkRef = useRef(dark)
   const opts = useRef({ ...options, zoomButtons }) // first render's options; the map is built once
+
   useEffect(() => {
-    if (!el.current) return
-    let m: MapLibre
-    const { zoomButtons: showZoom, ...mapOptions } = opts.current
-    try {
-      m = new MapLibre({
-        container: el.current, style: STYLE, center: [PH_CENTER.lng, PH_CENTER.lat], zoom: 4.5,
-        maxPitch: 75, attributionControl: { compact: true }, ...mapOptions,
+    const box = el.current
+    if (!box) return
+    let m: MapLibre | undefined, cancelled = false, sunTimer: ReturnType<typeof setInterval> | undefined
+    const ro = new ResizeObserver(() => m?.resize())
+    baseStyle().then((style) => {
+      if (cancelled) return
+      const { zoomButtons: showZoom, ...mapOptions } = opts.current
+      const center = mapOptions.center as [number, number] | undefined
+      const at = center ? { lng: center[0], lat: center[1] } : PH_CENTER
+      try {
+        m = new MapLibre({
+          container: box, style: taraStyle(style, darkRef.current, at), center: [PH_CENTER.lng, PH_CENTER.lat], zoom: 4.5,
+          maxPitch: 75, attributionControl: { compact: true }, ...mapOptions,
+        })
+      } catch (err) {
+        // no WebGL (very old phones, some locked-down browsers)
+        console.error(err); setStatus('failed'); return
+      }
+      const mm = m
+      mm.addControl(new NavigationControl({ visualizePitch: true, showCompass: true, showZoom }), 'bottom-right')
+      // Our tree textures are made on request; the free style also names a few shop/POI icons
+      // its sprite doesn't have, which we draw as nothing instead of warning.
+      mm.setMissingStyleImageResolver((id) => {
+        if (mm.hasImage(id)) return
+        if (id === 'tara-trees' || id === 'tara-trees-dark') mm.addImage(id, treeTexture(id.endsWith('dark')), { pixelRatio: 2 })
+        else mm.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) })
       })
-    } catch (err) {
-      // no WebGL (very old phones, some locked-down browsers)
-      console.error(err); setStatus('failed'); return
-    }
-    m.addControl(new NavigationControl({ visualizePitch: true, showCompass: true, showZoom }), 'bottom-right')
-    // The free style names a few shop/POI icons its sprite doesn't have; draw those as nothing instead of warning.
-    m.setMissingStyleImageResolver((id) => { if (!m.hasImage(id)) m.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }) })
-    let sunTimer: ReturnType<typeof setInterval> | undefined
-    m.on('load', () => {
-      for (const step of [addTerrain, dressUp, applySun]) { try { step(m) } catch (err) { console.error(err) } }
-      sunTimer = setInterval(() => applySun(m), 10 * 60_000) // follow the sun while the page is open
-      m.on('moveend', () => applySun(m)) // and when flying somewhere else
-      setStatus('ready')
-    })
-    m.on('error', (e) => console.warn('map:', e.error?.message ?? e))
-    const ro = new ResizeObserver(() => m.resize())
-    ro.observe(el.current)
-    setMap(m)
-    return () => { clearInterval(sunTimer); ro.disconnect(); m.remove(); setMap(null) }
+      mm.on('load', () => {
+        sunTimer = setInterval(() => applySun(mm, darkRef.current), 10 * 60_000) // follow the sun while the page is open
+        mm.on('moveend', () => applySun(mm, darkRef.current)) // and when flying somewhere else
+        setStatus('ready')
+      })
+      mm.on('error', (e) => console.warn('map:', e.error?.message ?? e))
+      ro.observe(box)
+      setMap(mm)
+    }).catch((err) => { console.error(err); if (!cancelled) setStatus('failed') })
+    return () => { cancelled = true; clearInterval(sunTimer); ro.disconnect(); m?.remove(); setMap(null) }
   }, [el])
+
+  // Light ↔ dark: swap in the other version of the style.
+  useEffect(() => {
+    if (darkRef.current === dark) return
+    darkRef.current = dark
+    if (!map) return
+    const c = map.getCenter()
+    baseStyle().then((style) => map.setStyle(taraStyle(style, dark, { lat: c.lat, lng: c.lng }), { diff: true })).catch(console.error)
+  }, [map, dark])
+
   return { map, status }
 }
 
@@ -239,7 +362,7 @@ function locateOn(map: MapLibre, dot: React.MutableRefObject<Marker | null>, say
 function MapFailed() {
   return (
     <div className="absolute inset-0 z-[3] grid place-items-center p-4 bg-surface text-center text-[10px] text-muted">
-      This device or browser can’t show the 3D map (it needs WebGL).
+      The map couldn’t load. Check your connection; some older browsers can’t show 3D maps.
     </div>
   )
 }
@@ -248,7 +371,7 @@ function MapFailed() {
 function MapButton({ label, onClick, children, active }: { label: string; onClick: () => void; children: React.ReactNode; active?: boolean }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} title={label} aria-pressed={active}
-      className={`press-deep grid place-items-center size-9 rounded-full shadow-card text-[11px] font-bold ${active ? 'bg-brand text-ink' : 'bg-white text-brand hover:bg-cream'}`}>
+      className={`press-deep grid place-items-center size-9 rounded-full shadow-card text-[11px] font-bold ${active ? 'bg-brand text-black' : 'bg-paper text-brand hover:bg-cream'}`}>
       {children}
     </button>
   )
@@ -289,7 +412,7 @@ export function MapView({ coords, className = '' }: { coords: LatLng; className?
       <div className="absolute right-2 top-2 z-[2] flex items-center gap-1.5">
         <MapButton label={tilt.tilted ? 'Flat view' : '3D view'} onClick={tilt.toggle} active={tilt.tilted}>3D</MapButton>
         <a href={directions} target="_blank" rel="noreferrer"
-          className="h-9 px-3 grid place-items-center rounded-full bg-white shadow-card text-[10px] font-medium text-brand hover:bg-cream">
+          className="h-9 px-3 grid place-items-center rounded-full bg-paper shadow-card text-[10px] font-medium text-brand hover:bg-cream">
           Directions
         </a>
       </div>
@@ -411,7 +534,7 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
       </div>
 
       {results && (
-        <ul className="rounded-[6px] border border-line bg-white divide-y divide-line overflow-hidden animate-fade-in">
+        <ul className="rounded-[6px] border border-line bg-paper divide-y divide-line overflow-hidden animate-fade-in">
           {results.map((r) => (
             <li key={`${r.coords.lat},${r.coords.lng}`}>
               <button type="button" onClick={() => choose(r)} className="w-full flex items-start gap-2 px-2.5 py-2 text-left text-[10px] hover:bg-cream">
@@ -428,12 +551,12 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
         <div className="absolute right-2 top-2 z-[2] flex items-center gap-1.5">
           <MapButton label={tilt.tilted ? 'Flat view' : '3D view'} onClick={tilt.toggle} active={tilt.tilted}>3D</MapButton>
           <button type="button" onClick={locate}
-            className="press-deep flex items-center gap-1 h-9 px-3 rounded-full bg-white shadow-card text-[10px] font-medium text-brand hover:bg-cream">
+            className="press-deep flex items-center gap-1 h-9 px-3 rounded-full bg-paper shadow-card text-[10px] font-medium text-brand hover:bg-cream">
             <Icon name="locate" size={13} />Use my location
           </button>
         </div>
         {!coords && mapStatus !== 'failed' && (
-          <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[2] px-2.5 py-1 rounded-full bg-ink/75 text-white text-[9px] whitespace-nowrap">
+          <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[2] px-2.5 py-1 rounded-full bg-black/75 text-white text-[9px] whitespace-nowrap">
             Tap the map to drop a pin
           </span>
         )}
@@ -520,7 +643,7 @@ export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3,
         <MapButton label="Show my location" onClick={() => map && locateOn(map, dot, setSay)}><Icon name="locate" size={18} /></MapButton>
         <MapButton label={tilt.tilted ? 'Flat view' : '3D view'} onClick={tilt.toggle} active={tilt.tilted}>3D</MapButton>
       </div>
-      {say && <p className="absolute right-14 top-4 z-[2] px-2.5 py-1 rounded-full bg-ink/80 text-white text-[10px]">{say}</p>}
+      {say && <p className="absolute right-14 top-4 z-[2] px-2.5 py-1 rounded-full bg-black/80 text-white text-[10px]">{say}</p>}
     </div>
   )
 }

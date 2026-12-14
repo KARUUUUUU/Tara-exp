@@ -17,12 +17,12 @@ export function Explore() {
   const matches = q ? places.filter((p) => `${p.name} ${p.address}`.toLowerCase().includes(q.toLowerCase())) : []
 
   const map = (
-      <div className="relative flex-1 min-h-0 overflow-hidden bg-[#eef0f3]">
+      <div className="relative flex-1 min-h-0 overflow-hidden bg-surface">
         <ExploreMap places={places} selectedId={selected?.id ?? null} onSelect={(id) => select(places.find((p) => p.id === id) ?? null)}
           cardFraction={selected ? (desktop ? 0.42 : 0.3) : 0.5} className="absolute inset-0" />
 
         {!selected && (
-          <p className="absolute z-[2] bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-white/90 shadow-card text-[10px] text-muted pointer-events-none desk-zoom whitespace-nowrap">Drag or pinch the map &middot; {desktop ? 'click' : 'tap'} a pin</p>
+          <p className="absolute z-[2] bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-paper/90 shadow-card text-[10px] text-muted pointer-events-none desk-zoom whitespace-nowrap">Drag or pinch the map &middot; {desktop ? 'click' : 'tap'} a pin</p>
         )}
 
         {selected && <PlaceCard key={selected.id} p={selected} closing={closing} onClose={() => setClosing(true)} onClosed={() => { setClosing(false); select(null) }} />}
@@ -71,7 +71,7 @@ export function Explore() {
       <div className="relative">
         <SearchBar value={q} onChange={setQ} summary={['Anywhere', 'Any week', 'Any Host']} />
         {matches.length > 0 && (
-          <ul className="absolute z-30 left-[14px] right-[14px] top-[58px] bg-white rounded-[10px] shadow-card overflow-hidden animate-fade-in">
+          <ul className="absolute z-30 left-[14px] right-[14px] top-[58px] bg-paper rounded-[10px] shadow-card overflow-hidden animate-fade-in">
             {matches.map((p) => (
               <li key={p.id}>
                 <button onClick={() => { select(p); setQ('') }} className="w-full text-left px-4 py-2.5 border-b border-line last:border-0 hover:bg-cream">
@@ -92,12 +92,12 @@ function PlaceCard({ p, closing, onClose, onClosed }: { p: Place; closing: boole
   const level = p.priceMax > 2500 ? 3 : p.priceMax > 1400 ? 2 : 1
   return (
     <div onPointerDown={(e) => e.stopPropagation()} onAnimationEnd={(e) => { if (closing && e.target === e.currentTarget) onClosed() }}
-      className={`desk-zoom absolute z-[500] left-[14px] right-[13px] bottom-[17px] lg:right-auto lg:w-[300px] bg-white rounded-[10px] shadow-card overflow-hidden transition-[scale] has-[a:active]:scale-[.98] ${closing ? 'animate-pop-out' : 'animate-pop-in'}`}>
+      className={`desk-zoom absolute z-[500] left-[14px] right-[13px] bottom-[17px] lg:right-auto lg:w-[300px] bg-paper rounded-[10px] shadow-card overflow-hidden transition-[scale] has-[a:active]:scale-[.98] ${closing ? 'animate-pop-out' : 'animate-pop-in'}`}>
       <div className="relative">
         <Carousel images={p.images} auto className="h-[160px]" />
         <div className="absolute top-2 right-2 flex items-center gap-1">
-          <span className="h-5 px-2 rounded-full bg-white text-brand text-[10px] font-roboto font-medium grid place-items-center" title="Price level">{'₱'.repeat(level)}</span>
-          <button onClick={onClose} aria-label="Close" className="press-deep grid place-items-center size-5 rounded-full bg-white text-ink hover:rotate-90 transition-transform duration-200"><Icon name="close" size={12} strokeWidth={2.6} /></button>
+          <span className="h-5 px-2 rounded-full bg-paper text-brand text-[10px] font-roboto font-medium grid place-items-center" title="Price level">{'₱'.repeat(level)}</span>
+          <button onClick={onClose} aria-label="Close" className="press-deep grid place-items-center size-5 rounded-full bg-paper text-ink hover:rotate-90 transition-transform duration-200"><Icon name="close" size={12} strokeWidth={2.6} /></button>
         </div>
       </div>
       <Link to={`/places/${p.id}`} className="press-none block px-[10px] py-2">

@@ -98,7 +98,7 @@ export function EventDetail() {
     </Link>
   ) : (
     <button key={joinBump} disabled={full} onClick={onJoin}
-      className={`h-[39px] rounded-[6px] text-[18px] disabled:opacity-50 hover:brightness-105 ${joined ? 'bg-white border border-brand text-brand' : 'bg-brand text-white'} ${joinBump && joined ? 'animate-ring' : ''} ${cls}`}>
+      className={`h-[39px] rounded-[6px] text-[18px] disabled:opacity-50 hover:brightness-105 ${joined ? 'bg-paper border border-brand text-brand' : 'bg-brand text-white'} ${joinBump && joined ? 'animate-ring' : ''} ${cls}`}>
       <span className={`inline-block ${joinBump ? 'animate-bounce-in' : ''}`}>{full ? 'Full' : joined ? 'Joined ✓' : 'Join'}</span>
     </button>
   )
@@ -180,7 +180,7 @@ export function EventDetail() {
         <Carousel images={e.images} className="h-[280px]" />
         <BackButton className="absolute left-5 top-4" />
         <button onClick={onStar} aria-pressed={starred} aria-label="Interested"
-          className={`press-deep absolute right-5 top-4 grid place-items-center size-[30px] rounded-full shadow-card ${starred ? 'bg-brand text-white' : 'bg-white text-brand'} ${starBump && starred ? 'animate-ring' : ''}`}>
+          className={`press-deep absolute right-5 top-4 grid place-items-center size-[30px] rounded-full shadow-card ${starred ? 'bg-brand text-white' : 'bg-paper text-brand'} ${starBump && starred ? 'animate-ring' : ''}`}>
           {starIcon}
         </button>
       </div>

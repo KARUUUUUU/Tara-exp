@@ -65,7 +65,7 @@ function EditProfileForm() {
         <div className="mt-6 flex flex-col items-center">
           <button type="button" onClick={() => fileRef.current?.click()} aria-label="Change profile photo" className="group press-deep relative">
             <img src={avatar} alt="" className="size-[96px] rounded-full object-cover border-2 border-brand" />
-            <span className="absolute inset-0 grid place-items-center rounded-full bg-ink/40 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+            <span className="absolute inset-0 grid place-items-center rounded-full bg-black/40 text-white opacity-0 group-hover:opacity-100 transition-opacity">
               <Icon name="camera" size={24} />
             </span>
           </button>

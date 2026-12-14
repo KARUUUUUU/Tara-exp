@@ -106,12 +106,12 @@ function ChatScreen({ id }: { id: string }) {
   const composer = (
     <form onSubmit={send} className="h-[56px] shrink-0 flex items-center gap-2 px-3 border-t border-line bg-cream">
       <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Message ${user.name.split(' ')[0]}…`} aria-label="Message" autoFocus={desktop}
-        className="flex-1 h-9 px-4 rounded-full border border-brand bg-white text-[12px] outline-none" />
+        className="flex-1 h-9 px-4 rounded-full border border-brand bg-paper text-[12px] outline-none" />
       <button aria-label="Send" className="press-deep grid place-items-center size-9 rounded-full bg-brand text-white hover:brightness-105 disabled:opacity-40" disabled={!text.trim()}><Icon name="pointer" size={16} className="rotate-45" /></button>
     </form>
   )
   const header = (back: boolean) => (
-    <header className="sticky top-0 bg-white flex items-center gap-3 px-4 py-3 border-b border-line">
+    <header className="sticky top-0 bg-paper flex items-center gap-3 px-4 py-3 border-b border-line">
       {back && <BackButton />}
       <Link to={`/users/${user.id}`} className="flex items-center gap-2 hover:underline">
         <img src={user.avatar} alt="" className="size-8 rounded-full object-cover" />

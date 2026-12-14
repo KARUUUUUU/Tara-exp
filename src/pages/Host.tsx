@@ -149,10 +149,10 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
 
   return (
     <Screen footer={
-      <div className="h-[54px] shrink-0 bg-white border-t border-line px-[15px] flex items-center gap-2 lg:justify-end lg:px-8">
+      <div className="h-[54px] shrink-0 bg-paper border-t border-line px-[15px] flex items-center gap-2 lg:justify-end lg:px-8">
         {existing && (
           <button type="button" onClick={remove} disabled={saving !== null} aria-label="Delete event"
-            className="press-deep h-[39px] shrink-0 flex items-center gap-1.5 px-3 rounded-[6px] border border-red-300 text-red-600 text-[13px] hover:bg-red-50 disabled:opacity-50">
+            className="press-deep h-[39px] shrink-0 flex items-center gap-1.5 px-3 rounded-[6px] border border-red-300 text-red-600 text-[13px] hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40 disabled:opacity-50">
             <Icon name="trash" size={16} />{saving === 'delete' ? 'Deleting…' : <span className="hidden lg:inline">Delete event</span>}
           </button>
         )}
@@ -176,8 +176,8 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
           <BackButton className="absolute left-5 top-4" />
           <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addImages(e.target.files); e.target.value = '' }} />
           <div className="absolute right-3 bottom-3 flex gap-2">
-            {images.length > 0 && <button type="button" onClick={() => setImages([])} className="h-5 px-2.5 rounded-full bg-ink/70 text-white text-[8px]">Clear</button>}
-            <button type="button" onClick={() => fileRef.current?.click()} className="h-5 px-2.5 flex items-center gap-1.5 rounded-full bg-ink/70 text-brand text-[8px]">
+            {images.length > 0 && <button type="button" onClick={() => setImages([])} className="h-5 px-2.5 rounded-full bg-black/70 text-white text-[8px]">Clear</button>}
+            <button type="button" onClick={() => fileRef.current?.click()} className="h-5 px-2.5 flex items-center gap-1.5 rounded-full bg-black/70 text-brand text-[8px]">
               {busy ? 'Adding…' : 'Add Images'} <Icon name="grid" size={10} />
             </button>
           </div>
@@ -185,7 +185,7 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
 
         <div className="px-[22px] py-5 space-y-6 lg:px-0 lg:pt-0">
           {errors.length > 0 && (
-            <div id="host-errors" key={attempt} role="alert" className="p-3 rounded-[6px] bg-red-50 border border-red-200 text-[11px] text-red-700 animate-shake">
+            <div id="host-errors" key={attempt} role="alert" className="p-3 rounded-[6px] bg-red-50 border border-red-200 text-[11px] text-red-700 dark:bg-red-950/40 dark:border-red-900 dark:text-red-300 animate-shake">
               {errors.map((e) => <p key={e}>&bull; {e}</p>)}
             </div>
           )}
@@ -230,7 +230,7 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
                 <ol className="space-y-1.5">
                   {stops.map((st, i) => (
                     <li key={st.title} className="flex items-start gap-2 p-2 rounded-[6px] bg-cream animate-bounce-in">
-                      <span className="grid place-items-center size-5 shrink-0 rounded-full bg-brand text-[9px] font-bold">{i + 1}</span>
+                      <span className="grid place-items-center size-5 shrink-0 rounded-full bg-brand text-black text-[9px] font-bold">{i + 1}</span>
                       <div className="flex-1 min-w-0">
                         <p className="text-[11px] font-medium flex items-center gap-1"><Icon name={st.icon} size={12} className="text-brand shrink-0" />{st.title}</p>
                         {st.text && <p className="text-[9px] text-ink/70 leading-snug">{st.text}</p>}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type InputHTMLAttrib
 import { Link, NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { Icon } from './Icon'
 import { useStore } from '../store'
+import { useTheme } from '../theme'
 import type { User } from '../data'
 
 // ---- page transitions ----
@@ -42,7 +43,7 @@ export function Screen({ children, nav = false, footer, className = '', zoom = t
   useEffect(() => { lastPath = pathname }, [pathname])
 
   if (desktop) return (
-    <div className="relative h-dvh flex flex-col bg-white">
+    <div className="relative h-dvh flex flex-col bg-paper">
       {me && <TopNav />}
       <div className={`flex-1 min-h-0 flex flex-col ${transition}`}>
         <main className={`flex-1 min-h-0 overflow-y-auto ${className}`}>{zoom ? <div className="desk-zoom">{children}</div> : children}</main>
@@ -53,7 +54,7 @@ export function Screen({ children, nav = false, footer, className = '', zoom = t
 
   return (
     <div className="min-h-full flex items-stretch sm:items-center justify-center sm:py-6">
-      <div className="relative flex flex-col w-full sm:w-[390px] h-dvh sm:h-[min(844px,calc(100dvh-48px))] bg-white sm:rounded-[36px] sm:shadow-2xl overflow-hidden sm:ring-8 sm:ring-black">
+      <div className="relative flex flex-col w-full sm:w-[390px] h-dvh sm:h-[min(844px,calc(100dvh-48px))] bg-paper sm:rounded-[36px] sm:shadow-2xl overflow-hidden sm:ring-8 sm:ring-black">
         <div className={`flex-1 min-h-0 flex flex-col ${transition}`}>
           <main className={`flex-1 min-h-0 overflow-y-auto no-scrollbar ${className}`}>{children}</main>
           {footer}
@@ -70,7 +71,7 @@ const profileLabel = (requests: number) => (requests ? `Profile, ${requests} tra
 function RequestBadge({ count }: { count: number }) {
   if (!count) return null
   return (
-    <span aria-hidden className="absolute -top-1 -right-1 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold leading-none ring-2 ring-white animate-pop">
+    <span aria-hidden className="absolute -top-1 -right-1 grid place-items-center min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold leading-none ring-2 ring-paper animate-pop">
       {count > 9 ? '9+' : count}
     </span>
   )
@@ -83,7 +84,7 @@ function TopNav() {
   const link = ({ isActive }: { isActive: boolean }) =>
     `press-none relative flex items-center gap-2 h-16 text-[15px] font-medium after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full after:bg-brand after:transition-transform after:duration-300 ${isActive ? 'text-ink after:scale-x-100' : 'text-muted hover:text-ink after:scale-x-0'}`
   return (
-    <header className="h-16 shrink-0 z-30 bg-white border-b border-line">
+    <header className="h-16 shrink-0 z-30 bg-paper border-b border-line">
       <div className="h-full px-[calc(32px*var(--z))] flex items-center gap-12">
         <Link to="/" aria-label="Tara! home" className="press-none shrink-0 transition-transform duration-300 hover:-rotate-3">
           <img src="/img/brand/logo.png" alt="Tara!" className="h-9 [filter:drop-shadow(2px_2px_0_#000)]" />
@@ -94,8 +95,9 @@ function TopNav() {
           <NavLink to="/messages" className={link}><img src="/img/icons/nav-messages.png" alt="" className="w-5" />Messages</NavLink>
         </nav>
         <div className="ml-auto flex items-center gap-5">
+          <ThemeToggle className="size-10" />
           <NavLink to="/host" className="group flex items-center gap-2 h-10 pl-2 pr-5 rounded-full bg-brand text-white text-[14px] font-bold shadow-pill hover:brightness-105">
-            <span className="grid place-items-center size-7 rounded-full bg-white text-brand font-black text-[17px] transition-transform duration-300 group-hover:rotate-12">!</span>
+            <span className="grid place-items-center size-7 rounded-full bg-paper text-brand font-black text-[17px] transition-transform duration-300 group-hover:rotate-12">!</span>
             Host an event
           </NavLink>
           <NavLink to="/profile" aria-label={profileLabel(requests)} className="press-deep relative">
@@ -146,11 +148,23 @@ export function BottomNav() {
   )
 }
 
+/** Sun / moon button that switches light and dark mode. */
+export function ThemeToggle({ className = '', size = 20 }: { className?: string; size?: number }) {
+  const { theme, toggle } = useTheme()
+  const dark = theme === 'dark'
+  return (
+    <button type="button" onClick={toggle} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}
+      className={`press-deep grid place-items-center rounded-full text-brand hover:bg-cream transition-colors ${className}`}>
+      <span key={theme} className="grid animate-pop"><Icon name={dark ? 'sun' : 'moon'} size={size} /></span>
+    </button>
+  )
+}
+
 export function BackButton({ className = '', to }: { className?: string; to?: string }) {
   const nav = useNavigate()
   return (
     <button type="button" aria-label="Back" onClick={() => (to ? nav(to) : window.history.length > 1 ? nav(-1) : nav('/'))}
-      className={`press-deep grid place-items-center size-[30px] rounded-full bg-white/95 text-brand shadow-card hover:-translate-x-0.5 ${className}`}>
+      className={`press-deep grid place-items-center size-[30px] rounded-full bg-paper/95 text-brand shadow-card hover:-translate-x-0.5 ${className}`}>
       <Icon name="back" size={20} strokeWidth={2.4} />
     </button>
   )
@@ -158,7 +172,7 @@ export function BackButton({ className = '', to }: { className?: string; to?: st
 
 export function SearchBar({ value, onChange, summary, onFilter }: { value: string; onChange: (v: string) => void; summary: string[]; onFilter?: () => void }) {
   return (
-    <div className="sticky top-0 z-20 bg-white px-[14px] pt-3 pb-3 border-b border-line flex items-center gap-3 lg:static lg:border-0 lg:px-0">
+    <div className="sticky top-0 z-20 bg-paper px-[14px] pt-3 pb-3 border-b border-line flex items-center gap-3 lg:static lg:border-0 lg:px-0">
       <label className="flex-1 flex items-center gap-3 h-[37px] px-4 rounded-full bg-cream border border-brand shadow-pill transition-[box-shadow,scale] duration-200 focus-within:shadow-card focus-within:scale-[1.015]">
         <Icon name="pointer" size={18} className="text-brand -rotate-12 shrink-0" />
         <span className="flex-1 min-w-0">
@@ -232,7 +246,7 @@ export function HostLine({ user }: { user: User }) {
 export function Field({ label, className = '', ...rest }: InputHTMLAttributes<HTMLInputElement> & { label?: string }) {
   return (
     <input aria-label={label ?? rest.placeholder} {...rest}
-      className={`w-full h-9 px-3 rounded-[6px] border-2 border-brand bg-white text-[12px] outline-none placeholder:text-brand/80 focus:ring-2 focus:ring-brand/30 ${className}`} />
+      className={`w-full h-9 px-3 rounded-[6px] border-2 border-brand bg-paper text-[12px] outline-none placeholder:text-brand/80 focus:ring-2 focus:ring-brand/30 ${className}`} />
   )
 }
 
@@ -265,7 +279,7 @@ export function Toast({ message, onDone }: { message: string | null; onDone: () 
   if (!message) return null
   return (
     <div role="status" key={message}
-      className={`absolute left-1/2 -translate-x-1/2 bottom-24 z-50 px-4 py-2 rounded-full bg-ink text-white text-[12px] shadow-pill whitespace-nowrap ${leaving ? 'animate-pop-out' : 'animate-pop-in'}`}>{message}</div>
+      className={`absolute left-1/2 -translate-x-1/2 bottom-24 z-50 px-4 py-2 rounded-full bg-ink text-paper text-[12px] shadow-pill whitespace-nowrap ${leaving ? 'animate-pop-out' : 'animate-pop-in'}`}>{message}</div>
   )
 }
 

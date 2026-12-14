@@ -135,7 +135,7 @@ function PriceBox({ label, value, onChange }: { label: string; value: number | n
 /** The filter controls; used in the mobile sheet and the desktop sidebar (where they apply live). */
 function FilterFields({ f, setF }: { f: Filters; setF: (f: Filters) => void }) {
   const pct = (v: number) => (v / PRICE_CAP) * 100
-  const range = 'absolute inset-0 w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:size-[18px] [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-line [&::-webkit-slider-thumb]:shadow-pill [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:size-[18px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-line'
+  const range = 'absolute inset-0 w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:size-[18px] [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-paper [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-line [&::-webkit-slider-thumb]:shadow-pill [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:size-[18px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-paper [&::-moz-range-thumb]:border-line'
   return (
     <div className="space-y-5">
       <section>
@@ -197,7 +197,7 @@ function FilterSheet({ initial, count, onClose, onApply }: { initial: Filters; c
     <div className="absolute inset-0 z-40 flex flex-col justify-end">
       <button aria-label="Close filters" className={`press-none absolute inset-0 bg-black/30 ${closing ? 'animate-fade-out' : 'animate-fade-in'}`} onClick={() => close(onClose)} />
       <div role="dialog" aria-label="Filters" onAnimationEnd={(e) => { if (closing && e.target === e.currentTarget) closing() }}
-        className={`relative h-[92%] flex flex-col bg-white rounded-t-[14px] ${closing ? 'animate-sheet-down' : 'animate-sheet-up'}`}>
+        className={`relative h-[92%] flex flex-col bg-paper rounded-t-[14px] ${closing ? 'animate-sheet-down' : 'animate-sheet-up'}`}>
         <header className="relative h-11 grid place-items-center border-b border-line shrink-0">
           <h2 className="text-[14px] font-medium">Filters</h2>
           <button onClick={() => close(onClose)} aria-label="Close" className="press-deep absolute right-4 text-brand hover:rotate-90 transition-transform duration-200"><Icon name="close" size={18} strokeWidth={2.6} /></button>

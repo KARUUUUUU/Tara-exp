@@ -108,7 +108,7 @@ export function Register() {
     else nav('/', { replace: true })
   }
 
-  const select = 'w-full h-9 pl-3 pr-7 rounded-[6px] border-2 border-brand bg-white text-[12px] text-brand appearance-none outline-none'
+  const select = 'w-full h-9 pl-3 pr-7 rounded-[6px] border-2 border-brand bg-paper text-[12px] text-brand appearance-none outline-none'
 
   return (
     <AuthFrame>

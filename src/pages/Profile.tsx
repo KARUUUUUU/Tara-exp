@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { BackButton, Screen, Toast, useBump } from '../components/ui'
+import { BackButton, Screen, Toast, useBump, ThemeToggle } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { useStore } from '../store'
 import type { TaraEvent } from '../data'
@@ -43,7 +43,7 @@ export function Profile({ self = false }: { self?: boolean }) {
     <Screen nav={self}>
       <div className="lg:px-8 lg:pt-4 lg:pb-12">
       <header className="flex items-center justify-between px-5 pt-4">
-        {self ? <span className="size-[30px]" /> : <BackButton className="!bg-cream !shadow-none" />}
+        {self ? <ThemeToggle className="size-[30px] lg:invisible" size={20} /> : <BackButton className="!bg-cream !shadow-none" />}
         <h1 className="text-[12px] font-bold text-center">{user.name}</h1>
         {self ? (
           <button onClick={() => logout().then(() => nav('/login', { replace: true }))} aria-label="Log out" className="grid place-items-center size-[30px] text-brand"><Icon name="logout" size={22} /></button>
@@ -69,11 +69,11 @@ export function Profile({ self = false }: { self?: boolean }) {
         {!self && (
           <div className="relative mt-4 flex gap-2">
             <button key={followBump} onClick={() => toggleFollow(user.id)}
-              className={`h-[38px] w-[150px] rounded-[6px] text-[11px] font-bold hover:brightness-105 ${following ? 'bg-white border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${followBump && following ? 'animate-ring' : ''}`}>
+              className={`h-[38px] w-[150px] rounded-[6px] text-[11px] font-bold hover:brightness-105 ${following ? 'bg-paper border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${followBump && following ? 'animate-ring' : ''}`}>
               <span className={`inline-block ${followBump ? 'animate-bounce-in' : ''}`}>{following ? 'Following ✓' : 'Follow'}</span>
             </button>
             <button onClick={onBuddy} aria-label={buddyLabel} title={buddyLabel}
-              className={`press-deep grid place-items-center size-[38px] rounded-[6px] ${buddyOn ? 'bg-white border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${buddyBump ? 'animate-ring' : ''}`}>
+              className={`press-deep grid place-items-center size-[38px] rounded-[6px] ${buddyOn ? 'bg-paper border border-brand-dark text-brand-dark' : 'bg-brand-dark text-white'} ${buddyBump ? 'animate-ring' : ''}`}>
               <span key={buddyBump} className={buddyBump ? 'animate-pop' : ''}><Icon name={buddyOn ? 'check' : 'buddy'} size={20} strokeWidth={2.4} /></span>
             </button>
             {buddyHint && (
@@ -98,7 +98,7 @@ export function Profile({ self = false }: { self?: boolean }) {
                 <button onClick={() => { respondToBuddy(u.id, true); setToast(`You and ${u.name.split(' ')[0]} are now travel buddies!`) }}
                   className="press-deep h-7 px-3 rounded-[6px] bg-brand-dark text-white text-[10px] font-bold hover:brightness-105">Accept</button>
                 <button onClick={() => { respondToBuddy(u.id, false); setToast('Request declined') }}
-                  className="press-deep h-7 px-3 rounded-[6px] border border-brand-dark text-brand-dark text-[10px] font-bold hover:bg-white">Decline</button>
+                  className="press-deep h-7 px-3 rounded-[6px] border border-brand-dark text-brand-dark text-[10px] font-bold hover:bg-paper">Decline</button>
               </li>
             ))}
           </ul>
