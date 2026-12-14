@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl, type MapOptions } from 'maplibre-gl'
+import { LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl, type ExpressionSpecification, type MapOptions } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // MapLibre decodes tiles in a web worker loaded from its own file; let Vite serve and fingerprint it.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
@@ -80,6 +80,88 @@ function addTerrain(map: MapLibre) {
   map.setTerrain({ source: 'terrain', exaggeration: 1.5 })
 }
 
+/** Where the sun is, in degrees: azimuth clockwise from north, altitude above the horizon. */
+function sunAt(date: Date, lat: number, lng: number) {
+  const r = Math.PI / 180
+  const d = (date.getTime() - 946728000000) / 86400000 // days since J2000
+  const g = (357.529 + 0.98560028 * d) * r
+  const L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * r
+  const e = (23.439 - 0.00000036 * d) * r
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L))
+  const dec = Math.asin(Math.sin(e) * Math.sin(L))
+  const ha = ((18.697374558 + 24.06570982441908 * d) * 15 + lng) * r - ra
+  const la = lat * r
+  const alt = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha))
+  const az = Math.atan2(-Math.sin(ha), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(ha))
+  return { azimuth: (az / r + 360) % 360, altitude: alt / r }
+}
+
+/** Light and sky for the real local time where the map is looking: day, golden hour or night. */
+function applySun(map: MapLibre) {
+  const c = map.getCenter()
+  const { azimuth, altitude } = sunAt(new Date(), c.lat, c.lng)
+  const phase = altitude < -6 ? 'night' : altitude < 12 ? 'golden' : 'day'
+  const look = {
+    day: { light: '#fff3dc', intensity: 0.4, sky: '#7cbcf0', horizon: '#e9f4fb', fog: '#eef2ee' },
+    golden: { light: '#ffdcb0', intensity: 0.42, sky: '#88a9d8', horizon: '#ffd09a', fog: '#f8e2c6' },
+    night: { light: '#e4e7ff', intensity: 0.32, sky: '#253a63', horizon: '#7f8db5', fog: '#c9cfe0' },
+  }[phase]
+  // the light sits where the sun is (at night, a soft moonlight from above)
+  const polar = phase === 'night' ? 40 : Math.min(80, Math.max(15, 90 - altitude))
+  map.setLight({ anchor: 'map', position: [1.3, phase === 'night' ? 200 : azimuth, polar], color: look.light, intensity: look.intensity })
+  map.setSky({
+    'sky-color': look.sky, 'horizon-color': look.horizon, 'fog-color': look.fog,
+    'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.7, 'atmosphere-blend': 0,
+  })
+}
+
+/** Warmer buildings that darken with height, and a green canopy over woods and forests. */
+function dressUp(map: MapLibre) {
+  const height: ExpressionSpecification = ['coalesce', ['get', 'render_height'], 0]
+  if (map.getLayer('building-3d')) {
+    map.setPaintProperty('building-3d', 'fill-extrusion-color', ['interpolate', ['linear'], height, 0, '#f3ead8', 15, '#e9d9b8', 40, '#dcc497', 100, '#cbae7c'])
+    map.setPaintProperty('building-3d', 'fill-extrusion-opacity', 0.95)
+    map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true) // darker at the base, like soft ground shadow
+  }
+  if (map.getLayer('building')) map.setPaintProperty('building', 'fill-color', '#ece2cc')
+  // Forests: a tree texture draped over the terrain. (Raised canopy would be one flat slab
+  // per forest, which flattens hills, so the trees are painted onto the ground instead.)
+  if (!map.getLayer('tree-canopy') && map.getSource('openmaptiles')) {
+    if (!map.hasImage('tara-trees')) map.addImage('tara-trees', treeTexture(), { pixelRatio: 2 })
+    const below = map.getLayer('building') ? 'building' : undefined
+    map.addLayer({
+      id: 'tree-canopy', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', minzoom: 12,
+      filter: ['==', ['get', 'class'], 'wood'],
+      paint: { 'fill-pattern': 'tara-trees', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0, 13.5, 0.9] },
+    }, below)
+  }
+}
+
+/** A seamless tile of little round treetops, lit from the top-left, drawn in the browser. */
+function treeTexture() {
+  const size = 48
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  const g = c.getContext('2d')!
+  g.fillStyle = '#9cc483'
+  g.fillRect(0, 0, size, size)
+  // [x, y, radius]: staggered so the repeat isn't obvious; trees crossing an edge are drawn on both sides
+  const trees: [number, number, number][] = [[10, 11, 8], [33, 8, 7], [22, 27, 9], [44, 30, 7], [6, 38, 7], [31, 44, 8]]
+  for (const [x, y, r] of trees) {
+    for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
+      const cx = x + dx, cy = y + dy
+      if (cx + r + 3 < 0 || cx - r > size || cy + r + 3 < 0 || cy - r > size) continue
+      g.fillStyle = 'rgba(40, 70, 30, .35)' // shadow, down-right
+      g.beginPath(); g.arc(cx + 2.5, cy + 2.5, r, 0, Math.PI * 2); g.fill()
+      const fill = g.createRadialGradient(cx - r / 3, cy - r / 3, r / 5, cx, cy, r)
+      fill.addColorStop(0, '#8fc46e'); fill.addColorStop(1, '#4f8a3c')
+      g.fillStyle = fill
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill()
+    }
+  }
+  return g.getImageData(0, 0, size, size)
+}
+
 type Status = 'loading' | 'ready' | 'failed'
 
 /** A MapLibre map in `el`, with terrain once the style has loaded. */
@@ -103,12 +185,18 @@ function useMapLibre(el: React.RefObject<HTMLDivElement | null>, options: Omit<M
     m.addControl(new NavigationControl({ visualizePitch: true, showCompass: true, showZoom }), 'bottom-right')
     // The free style names a few shop/POI icons its sprite doesn't have; draw those as nothing instead of warning.
     m.setMissingStyleImageResolver((id) => { if (!m.hasImage(id)) m.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }) })
-    m.on('load', () => { try { addTerrain(m) } catch (err) { console.error(err) } setStatus('ready') })
+    let sunTimer: ReturnType<typeof setInterval> | undefined
+    m.on('load', () => {
+      for (const step of [addTerrain, dressUp, applySun]) { try { step(m) } catch (err) { console.error(err) } }
+      sunTimer = setInterval(() => applySun(m), 10 * 60_000) // follow the sun while the page is open
+      m.on('moveend', () => applySun(m)) // and when flying somewhere else
+      setStatus('ready')
+    })
     m.on('error', (e) => console.warn('map:', e.error?.message ?? e))
     const ro = new ResizeObserver(() => m.resize())
     ro.observe(el.current)
     setMap(m)
-    return () => { ro.disconnect(); m.remove(); setMap(null) }
+    return () => { clearInterval(sunTimer); ro.disconnect(); m.remove(); setMap(null) }
   }, [el])
   return { map, status }
 }
