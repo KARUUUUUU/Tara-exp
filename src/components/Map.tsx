@@ -523,11 +523,11 @@ function useMapLibre(el: React.RefObject<HTMLDivElement | null>, options: Omit<M
   return { map, status }
 }
 
-function pinElement(name?: string) {
+function pinElement(name?: string, kind: 'place' | 'trip' = 'place') {
   const el = document.createElement('div')
-  el.className = 'tara-pin'
+  el.className = `tara-pin is-${kind}`
   el.innerHTML = `<div class="tara-pin-drop"><svg width="34" height="42" viewBox="0 0 34 42" aria-hidden="true">
-      <path d="M17 1C8.2 1 1 8 1 16.6 1 28 17 41 17 41s16-13 16-24.4C33 8 25.8 1 17 1z" fill="#EBB923" stroke="#fff" stroke-width="2"/>
+      <path d="M17 1C8.2 1 1 8 1 16.6 1 28 17 41 17 41s16-13 16-24.4C33 8 25.8 1 17 1z" fill="${kind === 'trip' ? '#E2603F' : '#EBB923'}" stroke="#fff" stroke-width="2"/>
       <circle cx="17" cy="16" r="6" fill="#fff"/></svg></div>`
   if (name) { const label = document.createElement('span'); label.textContent = name; el.appendChild(label) }
   return el
@@ -769,10 +769,15 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
 
 // ---- Explore ---------------------------------------------------------------
 
-export type MapPlace = { id: string; name: string; coords: LatLng }
+/** a pin on the Explore map: a place to stay, or a trip someone is hosting */
+const boundsOf = (pins: MapPlace[]) => pins.length ? pins.reduce((b, p) => b.extend([p.coords.lng, p.coords.lat]), new LngLatBounds()) : undefined
+// room around the pins for their labels and the map buttons
+const FIT = { padding: { top: 70, bottom: 50, left: 90, right: 90 }, maxZoom: 15 }
+
+export type MapPlace = { id: string; name: string; coords: LatLng; kind?: 'place' | 'trip' }
 
 /**
- * The Explore map: every place as a labelled pin on a tilted 3D map. Selecting
+ * The Explore map: every place and trip as a labelled pin on a tilted 3D map. Selecting
  * one flies to it and leaves room for the card over the bottom of the map.
  */
 export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3, className = 'relative' }: {
@@ -785,8 +790,7 @@ export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3,
   className?: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const bounds = places.length ? places.reduce((b, p) => b.extend([p.coords.lng, p.coords.lat]), new LngLatBounds()) : undefined
-  const { map, status } = useMapLibre(ref, { bounds, fitBoundsOptions: { padding: 60, maxZoom: 15 }, pitch: 0 })
+  const { map, status } = useMapLibre(ref, { bounds: boundsOf(places), fitBoundsOptions: FIT, pitch: 0 })
   const tilt = useTilt(map, false)
   const markers = useRef(new Map<string, Marker>())
   const dot = useRef<Marker | null>(null)
@@ -796,10 +800,13 @@ export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3,
 
   // Once the map is in, tilt into 3D (unless a place is already open, which flies there instead).
   const selectedRef = useRef(selectedId)
-  useEffect(() => { selectedRef.current = selectedId })
+  const placesRef = useRef(places)
+  useEffect(() => { selectedRef.current = selectedId; placesRef.current = places })
   useEffect(() => {
     if (!map || status !== 'ready' || selectedRef.current) return
-    map.easeTo({ pitch: TILT, bearing: -15, duration: 1400 })
+    const b = boundsOf(placesRef.current)
+    if (b) map.fitBounds(b, { ...FIT, pitch: TILT, bearing: -15, duration: 1400 })
+    else map.easeTo({ pitch: TILT, bearing: -15, duration: 1400 })
   }, [map, status])
 
   const key = places.map((p) => `${p.id}@${p.coords.lat},${p.coords.lng}`).join('|')
@@ -807,7 +814,7 @@ export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3,
     if (!map) return
     const all = markers.current
     places.forEach((p, i) => {
-      const el = pinElement(p.name)
+      const el = pinElement(p.name, p.kind)
       el.style.setProperty('--drop-delay', `${120 + i * 90}ms`)
       el.setAttribute('role', 'button'); el.setAttribute('aria-label', p.name); el.tabIndex = 0
       el.addEventListener('click', (e) => { e.stopPropagation(); onSelectRef.current(p.id) })
@@ -816,6 +823,32 @@ export function ExploreMap({ places, selectedId, onSelect, cardFraction = 1 / 3,
     })
     return () => { all.forEach((m) => m.remove()); all.clear() }
   }, [map, key]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trips load after the map is built: take them into view as they arrive, until the user moves the map.
+  const touched = useRef(false)
+  useEffect(() => {
+    if (!map) return
+    const mark = (e: { originalEvent?: unknown }) => { if (e.originalEvent) touched.current = true }
+    map.on('movestart', mark)
+    return () => { map.off('movestart', mark) }
+  }, [map])
+  const seenKey = useRef(key)
+  useEffect(() => {
+    if (!map || status !== 'ready' || key === seenKey.current) return
+    seenKey.current = key
+    const b = boundsOf(places)
+    if (touched.current || selectedRef.current || !b) return
+    map.fitBounds(b, { ...FIT, pitch: TILT, bearing: -15, duration: 1200 })
+  }, [map, status, key]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Zoomed out, the places in one town pile up: drop their labels until closer in.
+  useEffect(() => {
+    if (!map) return
+    const box = map.getContainer()
+    const check = () => box.classList.toggle('is-far', map.getZoom() < 12)
+    check(); map.on('zoom', check)
+    return () => { map.off('zoom', check) }
+  }, [map])
 
   // Highlight the selected pin and fly to it, above the card.
   useEffect(() => {

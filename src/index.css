@@ -124,6 +124,7 @@ button:not(:disabled):active, a:active, label:has(> input[type="radio"]):active 
 .tara-pin:hover svg { scale: 1.1; }
 .tara-pin.is-on svg { scale: 1.25; }
 .tara-pin span { position: absolute; left: 50%; top: 100%; translate: -50% 2px; white-space: nowrap; line-height: 1.2; font: 700 11px var(--font-sans); color: #000; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.is-far .tara-pin.is-place:not(.is-on) span { display: none; }
 .dark .tara-pin span { color: #f6f1e4; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; }
 /* map controls in dark mode */
 .dark .maplibregl-ctrl-group, .dark .maplibregl-ctrl-attrib.maplibregl-compact, .dark .maplibregl-ctrl-attrib { background: rgb(23 22 18 / .92); }
