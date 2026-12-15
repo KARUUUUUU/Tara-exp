@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import {
   LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl,
   type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type LightSpecification, type MapOptions, type SkySpecification, type StyleSpecification,
@@ -14,9 +14,7 @@ import { useTheme } from '../theme'
 //   - MapLibre draws the map with WebGL, so it can tilt, rotate and show 3D.
 //   - OpenFreeMap serves OpenStreetMap data as vector tiles, with 3D buildings.
 //   - Terrain heights come from the public AWS "Terrain Tiles" dataset.
-//   - Nominatim (OpenStreetMap) turns text into places and pins back into addresses.
-//     It asks for at most one request a second and no search-as-you-type, so
-//     searches run on Enter or the search button only.
+//   - Photon finds places by name, and Nominatim turns pins back into addresses (see Place search).
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const TERRAIN_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
@@ -28,9 +26,19 @@ setWorkerUrl(workerUrl)
 
 const round6 = (n: number) => +n.toFixed(6)
 
-// ---- Nominatim -------------------------------------------------------------
+// ---- Place search ----------------------------------------------------------
+//
+// Searching uses Photon, which is made for search-as-you-type and forgives typos.
+// Nominatim is the backup, and turns a tapped spot into an address; it doesn't
+// allow search-as-you-type. Both are free and read OpenStreetMap.
 
-export type Spot = { address: string; region: string; coords: LatLng }
+type IconName = ComponentProps<typeof Icon>['name']
+
+export type Spot = {
+  address: string; region: string; coords: LatLng
+  /** for the results list: its name, what it is ("Waterfall"), and where */
+  name?: string; kind?: string; detail?: string; icon?: IconName
+}
 
 type NominatimPlace = {
   lat: string; lon: string; name?: string; display_name: string
@@ -60,9 +68,87 @@ function toSpot(p: NominatimPlace): Spot {
   return { address, region: province ?? locality ?? a.country ?? '', coords: { lat: +(+p.lat).toFixed(6), lng: +(+p.lon).toFixed(6) } }
 }
 
+type PhotonPlace = {
+  geometry: { coordinates: [number, number] }
+  properties: {
+    osm_key: string; osm_value: string; name?: string; housenumber?: string; street?: string
+    district?: string; city?: string; county?: string; state?: string; country?: string; countrycode?: string
+  }
+}
+
+// things on the map that nobody plans a trip to
+const NOT_PLACES = ['highway:bus_stop', 'highway:platform', 'highway:service', 'public_transport:platform', 'public_transport:stop_position',
+  'amenity:parking', 'amenity:parking_entrance', 'amenity:atm', 'amenity:toilets', 'emergency']
+
+const KINDS: Record<string, string> = {
+  place_of_worship: 'Church or temple', aerodrome: 'Airport', terminal: 'Terminal', attraction: 'Attraction', viewpoint: 'Viewpoint',
+  mall: 'Mall', peak: 'Mountain', administrative: 'Area', guest_house: 'Guest house', fast_food: 'Fast food', nature_reserve: 'Nature reserve',
+}
+
+function kindOf(key: string, value: string): string {
+  if (KINDS[value]) return KINDS[value]
+  if (key === 'highway') return 'Street'
+  if (key === 'building') return 'Building'
+  if (key === 'landuse') return 'Area'
+  const word = value === 'yes' ? key : value
+  return (word[0].toUpperCase() + word.slice(1)).replace(/_/g, ' ')
+}
+
+function kindIcon(key: string, value: string): IconName {
+  if (/hotel|hostel|motel|guest_house|apartment|chalet|resort|camp/.test(value)) return 'bed'
+  if (/restaurant|fast_food|food_court|bakery/.test(value)) return 'bread'
+  if (value === 'cafe') return 'coffee'
+  if (/^(bar|pub|nightclub)$/.test(value)) return 'cocktail'
+  if (/beach/.test(value)) return 'umbrella'
+  if (/ferry|marina|harbour/.test(value)) return 'boat'
+  if (key === 'waterway' || key === 'water' || /water|bay|spring/.test(value)) return 'waves'
+  if (key === 'shop') return 'bag'
+  if (/park|forest|wood|nature_reserve|garden/.test(value)) return 'palm'
+  if (key === 'tourism' || key === 'historic') return 'camera'
+  if (key === 'place' || key === 'highway' || key === 'boundary') return 'map'
+  if (key === 'building' || key === 'amenity' || key === 'office') return 'home'
+  return 'pin'
+}
+
+function photonSpot({ geometry, properties: p }: PhotonPlace): Spot {
+  const street = p.street && uniq([p.housenumber, p.street]).join(' ')
+  const name = p.name ?? street ?? p.city ?? ''
+  const abroad = p.countrycode !== 'PH' ? p.country : undefined
+  const area = [p.city ?? p.county ?? p.district, p.state, abroad]
+  return {
+    address: uniq([name, ...area]).join(', '),
+    region: p.state ?? p.county ?? p.city ?? p.country ?? '',
+    coords: { lat: round6(geometry.coordinates[1]), lng: round6(geometry.coordinates[0]) },
+    name, kind: kindOf(p.osm_key, p.osm_value), icon: kindIcon(p.osm_key, p.osm_value),
+    detail: uniq([street, ...area]).filter((x) => x !== name).join(', '),
+  }
+}
+
+const searched = new Map<string, Promise<Spot[]>>()
+/** Landmarks, buildings, businesses, streets and towns matching `q`, Philippine ones first. */
+function photon(q: string): Promise<Spot[]> {
+  const key = q.trim().toLowerCase()
+  const before = searched.get(key)
+  if (before) return before
+  const qs = new URLSearchParams({ q: key, limit: '15', lang: 'en', lat: String(PH_CENTER.lat), lon: String(PH_CENTER.lng), zoom: '5' })
+  NOT_PLACES.forEach((t) => qs.append('osm_tag', `!${t}`))
+  const run = fetch(`https://photon.komoot.io/api/?${qs}`).then(async (res) => {
+    if (!res.ok) throw new Error(`Place search failed (${res.status})`)
+    const { features } = (await res.json()) as { features: PhotonPlace[] }
+    const home = (f: PhotonPlace) => (f.properties.countrycode === 'PH' ? 0 : 1)
+    const seen = new Set<string>()
+    return [...features].sort((a, b) => home(a) - home(b)).map(photonSpot)
+      .filter((s) => { const k = `${s.name}|${s.detail}`; return s.name && !seen.has(k) && seen.add(k) }).slice(0, 7)
+  })
+  searched.set(key, run)
+  run.catch(() => searched.delete(key)) // try again next time
+  return run
+}
+
 async function searchPlaces(q: string): Promise<Spot[]> {
-  const found = (await nominatim('search', { q, limit: '5' })) as NominatimPlace[]
-  return found.map(toSpot)
+  const found = await photon(q).catch(() => [])
+  if (found.length) return found
+  return ((await nominatim('search', { q, limit: '5' })) as NominatimPlace[]).map(toSpot)
 }
 
 async function addressAt(c: LatLng): Promise<Spot | null> {
@@ -640,7 +726,6 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
   suggestions?: { label: string; address: string; coords: LatLng }[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const listId = useId()
   const { map, status: mapStatus } = useMapLibre(ref, {
     ...(coords ? { center: [coords.lng, coords.lat], zoom: 15 } : {}),
     pitch: 30, cooperativeGestures: true,
@@ -648,7 +733,9 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
   const tilt = useTilt(map, true)
   const marker = useRef<Marker | null>(null)
   const dot = useRef<Marker | null>(null)
+  const listRef = useRef<HTMLUListElement>(null)
   const [results, setResults] = useState<Spot[] | null>(null)
+  const [pinned, setPinned] = useState(false) // the list holds alternatives to a pin already dropped
   const [status, setStatus] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const onChangeRef = useRef(onChange)
@@ -658,6 +745,23 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
   const unsearched = useRef(false) // typed since the last search
   const byHand = useRef(false) // the pin was placed on the map, so typing only renames it
   const turn = useRef(0) // bumped by typing or pinning, so a slow search can't undo it
+
+  const typing = useRef<number | undefined>(undefined)
+  useEffect(() => () => clearTimeout(typing.current), [])
+
+  // List matches while typing, once there's a pause.
+  const suggest = (text: string) => {
+    clearTimeout(typing.current)
+    const q = text.trim(), mine = turn.current
+    if (q.length < 3) { setResults(null); return }
+    const stays = (suggestions ?? []).filter((s) => `${s.label} ${s.address}`.toLowerCase().includes(q.toLowerCase()))
+      .map((s): Spot => ({ address: s.address, region: '', coords: s.coords, name: s.label, kind: 'On Tara', detail: s.address, icon: 'bed' }))
+    typing.current = window.setTimeout(async () => {
+      const found = [...stays, ...(await photon(q).catch(() => []))]
+      if (turn.current !== mine) return
+      setPinned(false); setResults(found.length ? found : null)
+    }, 350)
+  }
 
   // Drop a pin somewhere and look up its address.
   const pinAt = useRef(async (_c: LatLng, _fly?: boolean) => {})
@@ -713,13 +817,13 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
     if (q.length < 3) { setStatus('Type a place, then search'); return }
     const known = suggestions?.find((s) => s.address.toLowerCase() === q.toLowerCase())
     if (known) { choose({ address: known.address, region: '', coords: known.coords }); return }
-    setBusy(true); setStatus(null); setResults(null)
+    setBusy(true); setStatus(null); setResults(null); setPinned(false)
     try {
       const found = await searchPlaces(q)
       if (turn.current !== mine) return
       if (!found.length) setStatus('No places found. Try fewer words, or tap the map to pin it.')
       else if (found.length === 1) choose(found[0])
-      else if (autoPin) { choose(found[0]); setResults(found.slice(1)) }
+      else if (autoPin) { choose(found[0]); setPinned(true); setResults(found.slice(1)) }
       else setResults(found)
     } catch { if (turn.current === mine) setStatus('Couldn’t search right now. Tap the map to pin it instead.') }
     finally { setBusy(false) }
@@ -737,7 +841,7 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
   return (
     <div className="space-y-2">
       <div className="flex h-8 rounded-[6px] border border-brand overflow-hidden focus-within:ring-2 focus-within:ring-brand/30">
-        <input aria-label={label} placeholder={placeholder} value={address} list={suggestions && listId}
+        <input aria-label={label} placeholder={placeholder} value={address} autoComplete="off"
           onChange={(e) => {
             const v = e.target.value
             const known = suggestions?.find((s) => s.address === v)
@@ -745,14 +849,17 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
             const repin = autoPin && !byHand.current
             turn.current++; unsearched.current = !known
             onChange(known ? { address: v, region: '', coords: known.coords } : { address: v, region: '', coords: repin ? undefined : coords })
-            setResults(null)
+            if (known) setResults(null)
+            suggest(known ? '' : v)
             // typing only changes the words; say how to bring the pin along
-            setStatus(known || !v.trim() ? null : repin ? 'The pin drops here when you finish typing.' : coords ? 'Press search to move the pin here too.' : 'Press search to pin it on the map.')
+            setStatus(known || !v.trim() ? null : repin ? 'The pin drops here when you finish typing.' : coords ? 'Pick a result to move the pin there too.' : 'Pick a result to pin it on the map.')
           }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search() } }}
-          onBlur={() => { if (autoPin && unsearched.current && !byHand.current && address.trim().length >= 3) search() }}
+          onBlur={(e) => {
+            if (listRef.current?.contains(e.relatedTarget)) return // tabbing into the results
+            if (autoPin && unsearched.current && !byHand.current && address.trim().length >= 3) search()
+          }}
           className="flex-1 min-w-0 px-2.5 text-[10px] outline-none placeholder:text-brand/80" />
-        {suggestions && <datalist id={listId}>{suggestions.map((s) => <option key={s.label} value={s.address}>{s.label}</option>)}</datalist>}
         <button type="button" onClick={search} aria-label="Search the map" disabled={busy}
           className="press-deep grid place-items-center w-9 bg-brand text-white disabled:opacity-60">
           {busy ? <span className="size-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin" /> : <Icon name="search" size={15} />}
@@ -760,12 +867,18 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
       </div>
 
       {results && (
-        <ul className="rounded-[6px] border border-line bg-paper divide-y divide-line overflow-hidden animate-fade-in">
-          {autoPin && <li className="px-2.5 py-1.5 text-[9px] text-muted">Not the right one? Pick another:</li>}
+        // keep the box focused while a result is pressed, so leaving it doesn't pin something else first
+        <ul ref={listRef} onMouseDown={(e) => e.preventDefault()} aria-label="Places found"
+          className="max-h-[260px] overflow-y-auto rounded-[6px] border border-line bg-paper divide-y divide-line animate-fade-in">
+          {pinned && <li className="px-2.5 py-1.5 text-[9px] text-muted">Not the right one? Pick another:</li>}
           {results.map((r) => (
-            <li key={`${r.coords.lat},${r.coords.lng}`}>
+            <li key={`${r.name} ${r.coords.lat},${r.coords.lng}`}>
               <button type="button" onClick={() => choose(r)} className="w-full flex items-start gap-2 px-2.5 py-2 text-left text-[10px] hover:bg-cream">
-                <Icon name="map" size={13} className="text-brand shrink-0 mt-px" />{r.address}
+                <Icon name={r.icon ?? 'map'} size={14} className="text-brand shrink-0 mt-px" />
+                <span className="min-w-0">
+                  <span className="block font-medium">{r.name ?? r.address}</span>
+                  {r.kind && <span className="block text-[9px] text-muted">{r.kind}{r.detail && <> &middot; {r.detail}</>}</span>}
+                </span>
               </button>
             </li>
           ))}
