@@ -625,7 +625,9 @@ export function MapView({ coords, className = '' }: { coords: LatLng; className?
  * "Where you'll be": type and search, tap the map to drop a pin, drag the pin,
  * or use your current location. A dropped pin fills in the address.
  */
-export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, address, coords, onChange, suggestions }: {
+export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, address, coords, onChange, suggestions, autoPin = false }: {
+  /** pin whatever was typed on leaving the box, without pressing search */
+  autoPin?: boolean
   /** names the search box for screen readers */
   label: string
   placeholder: string
@@ -653,19 +655,27 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
   const addressRef = useRef(address)
   useEffect(() => { onChangeRef.current = onChange; addressRef.current = address })
 
+  const unsearched = useRef(false) // typed since the last search
+  const byHand = useRef(false) // the pin was placed on the map, so typing only renames it
+  const turn = useRef(0) // bumped by typing or pinning, so a slow search can't undo it
+
   // Drop a pin somewhere and look up its address.
   const pinAt = useRef(async (_c: LatLng, _fly?: boolean) => {})
   useEffect(() => {
     pinAt.current = async (c, fly) => {
       if (!map) return
+      const mine = ++turn.current
+      byHand.current = true; unsearched.current = false; setResults(null)
       if (fly) map.flyTo({ center: [c.lng, c.lat], zoom: 16, pitch: map.getPitch() })
       onChangeRef.current({ address: addressRef.current, coords: c }) // pin first, address when it arrives
       setStatus('Finding the address…')
       try {
         const spot = await addressAt(c)
+        if (turn.current !== mine) return
         onChangeRef.current(spot ? { address: spot.address, region: spot.region, coords: c } : { address: `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`, coords: c })
         setStatus(null)
       } catch {
+        if (turn.current !== mine) return
         onChangeRef.current({ address: `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`, coords: c })
         setStatus('Pinned. Couldn’t look up the address, so type one in.')
       }
@@ -698,21 +708,25 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
   useEffect(() => () => { marker.current = null; dot.current = null }, [map])
 
   const search = async () => {
-    const q = address.trim()
+    const q = address.trim(), mine = ++turn.current
+    unsearched.current = false
     if (q.length < 3) { setStatus('Type a place, then search'); return }
     const known = suggestions?.find((s) => s.address.toLowerCase() === q.toLowerCase())
     if (known) { choose({ address: known.address, region: '', coords: known.coords }); return }
     setBusy(true); setStatus(null); setResults(null)
     try {
       const found = await searchPlaces(q)
+      if (turn.current !== mine) return
       if (!found.length) setStatus('No places found. Try fewer words, or tap the map to pin it.')
       else if (found.length === 1) choose(found[0])
+      else if (autoPin) { choose(found[0]); setResults(found.slice(1)) }
       else setResults(found)
-    } catch { setStatus('Couldn’t search right now. Tap the map to pin it instead.') }
+    } catch { if (turn.current === mine) setStatus('Couldn’t search right now. Tap the map to pin it instead.') }
     finally { setBusy(false) }
   }
 
   const choose = (s: Spot) => {
+    turn.current++; byHand.current = false; unsearched.current = false
     setResults(null); setStatus(null)
     onChange({ address: s.address, region: s.region || undefined, coords: s.coords })
     map?.flyTo({ center: [s.coords.lng, s.coords.lat], zoom: 16, pitch: map.getPitch() })
@@ -727,12 +741,16 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
           onChange={(e) => {
             const v = e.target.value
             const known = suggestions?.find((s) => s.address === v)
-            onChange(known ? { address: v, region: '', coords: known.coords } : { address: v, region: '', coords })
+            // The old pin doesn't match the new words: drop it until they've been looked up.
+            const repin = autoPin && !byHand.current
+            turn.current++; unsearched.current = !known
+            onChange(known ? { address: v, region: '', coords: known.coords } : { address: v, region: '', coords: repin ? undefined : coords })
             setResults(null)
             // typing only changes the words; say how to bring the pin along
-            setStatus(known || !v.trim() ? null : coords ? 'Press search to move the pin here too.' : 'Press search to pin it on the map.')
+            setStatus(known || !v.trim() ? null : repin ? 'The pin drops here when you finish typing.' : coords ? 'Press search to move the pin here too.' : 'Press search to pin it on the map.')
           }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search() } }}
+          onBlur={() => { if (autoPin && unsearched.current && !byHand.current && address.trim().length >= 3) search() }}
           className="flex-1 min-w-0 px-2.5 text-[10px] outline-none placeholder:text-brand/80" />
         {suggestions && <datalist id={listId}>{suggestions.map((s) => <option key={s.label} value={s.address}>{s.label}</option>)}</datalist>}
         <button type="button" onClick={search} aria-label="Search the map" disabled={busy}
@@ -743,6 +761,7 @@ export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, addr
 
       {results && (
         <ul className="rounded-[6px] border border-line bg-paper divide-y divide-line overflow-hidden animate-fade-in">
+          {autoPin && <li className="px-2.5 py-1.5 text-[9px] text-muted">Not the right one? Pick another:</li>}
           {results.map((r) => (
             <li key={`${r.coords.lat},${r.coords.lng}`}>
               <button type="button" onClick={() => choose(r)} className="w-full flex items-start gap-2 px-2.5 py-2 text-left text-[10px] hover:bg-cream">

@@ -104,8 +104,8 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
     if (!title.trim()) errs.push('Add a title')
     if (!description.trim()) errs.push('Add a description')
     if (!(+price > 0)) errs.push('Set a cost per person')
-    if (!destination.trim()) errs.push('Add your destination')
-    else if (!coords) errs.push('Pin your destination: press search, or tap the map')
+    if (!destination.trim()) errs.push('Say where the trip is going')
+    else if (!coords) errs.push('“Where to?” isn’t pinned yet: wait for the search to finish, or tap the map')
     if (!dates.start) errs.push('Pick your dates')
     else if (dates.start < today && dates.start !== existing?.start) errs.push('Pick dates that haven’t passed yet')
     if (group !== null && group < 2) errs.push('A group needs at least 2 people')
@@ -205,6 +205,16 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
             </div>
           </section>
 
+          <section className="space-y-3">
+            <SectionTitle>Where to?</SectionTitle>
+            <div className="px-2">
+              <LocationPicker autoPin label="Where to?" placeholder="e.g. Kawasan Falls, Cebu" address={destination} coords={coords}
+                emptyHint="Type where the trip is going, or tap the map. This is the spot shown on the Explore map."
+                pinnedHint="This spot shows on the Explore map. Drag the pin to move it."
+                onChange={(n) => { setDestination(n.address); setCoords(n.coords); if (n.region !== undefined) setRegion(n.region) }} />
+            </div>
+          </section>
+
           <section className="space-y-2">
             <SectionTitle>Price</SectionTitle>
             <div className="px-2">
@@ -214,16 +224,6 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
                   className="flex-1 text-[12px] outline-none placeholder:text-brand/80" />
               </div>
               <p className="mt-1 text-[8px]">Tax and Fees are not yet included</p>
-            </div>
-          </section>
-
-          <section className="space-y-3">
-            <SectionTitle>Destination</SectionTitle>
-            <div className="px-2">
-              <LocationPicker label="Destination" placeholder="Where is the trip going?" address={destination} coords={coords}
-                emptyHint="Pin where the trip is going. This is the spot shown on the Explore map."
-                pinnedHint="This spot shows on the Explore map. Drag the pin to move it."
-                onChange={(n) => { setDestination(n.address); setCoords(n.coords); if (n.region !== undefined) setRegion(n.region) }} />
             </div>
           </section>
 
