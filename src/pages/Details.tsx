@@ -131,10 +131,20 @@ export function EventDetail() {
       )}
       <Divider />
       <section className="px-3 lg:px-0">
-        <h3 className="text-[13px] font-bold">Where you&rsquo;ll be</h3>
+        <h3 className="text-[13px] font-bold">Destination</h3>
         <p className="mt-0.5 mb-2 flex items-center gap-1 text-[10px] text-ink/70"><Icon name="pin" size={12} className="text-brand shrink-0" />{e.location}</p>
         {e.coords && <MapView coords={e.coords} className="h-[180px] lg:h-[240px]" />}
       </section>
+      {e.stay && (
+        <>
+          <Divider />
+          <section className="px-3 lg:px-0">
+            <h3 className="text-[13px] font-bold">Where you&rsquo;ll be</h3>
+            <p className="mt-0.5 mb-2 flex items-center gap-1 text-[10px] text-ink/70"><Icon name="home" size={12} className="text-brand shrink-0" />{e.stay}</p>
+            {e.stayCoords && <MapView coords={e.stayCoords} className="h-[180px] lg:h-[240px]" />}
+          </section>
+        </>
+      )}
       <People title="Joiners" people={joiners} highlight={joinBump && joined ? me?.id : undefined} empty={mine ? 'No joiners yet. Share your event!' : 'Be the first to join!'} />
       {(interested.length > 0 || e.interestedExtra > 0) && <People title="Interested" people={interested} extra={e.interestedExtra} highlight={starBump && starred ? me?.id : undefined} />}
     </>

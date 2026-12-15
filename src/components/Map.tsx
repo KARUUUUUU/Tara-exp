@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl,
   type ExpressionSpecification, type GeoJSONSource, type LayerSpecification, type LightSpecification, type MapOptions, type SkySpecification, type StyleSpecification,
@@ -625,13 +625,20 @@ export function MapView({ coords, className = '' }: { coords: LatLng; className?
  * "Where you'll be": type and search, tap the map to drop a pin, drag the pin,
  * or use your current location. A dropped pin fills in the address.
  */
-export function LocationPicker({ address, coords, onChange, suggestions }: {
+export function LocationPicker({ label, placeholder, emptyHint, pinnedHint, address, coords, onChange, suggestions }: {
+  /** names the search box for screen readers */
+  label: string
+  placeholder: string
+  /** the line under the map, before and after there's a pin */
+  emptyHint: string
+  pinnedHint: string
   address: string
   coords?: LatLng
   onChange: (next: { address: string; region?: string; coords?: LatLng }) => void
   suggestions?: { label: string; address: string; coords: LatLng }[]
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const listId = useId()
   const { map, status: mapStatus } = useMapLibre(ref, {
     ...(coords ? { center: [coords.lng, coords.lat], zoom: 15 } : {}),
     pitch: 30, cooperativeGestures: true,
@@ -716,16 +723,18 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
   return (
     <div className="space-y-2">
       <div className="flex h-8 rounded-[6px] border border-brand overflow-hidden focus-within:ring-2 focus-within:ring-brand/30">
-        <input aria-label="Where will you be?" placeholder="Search a place, or tap the map" value={address} list="host-places"
+        <input aria-label={label} placeholder={placeholder} value={address} list={suggestions && listId}
           onChange={(e) => {
             const v = e.target.value
             const known = suggestions?.find((s) => s.address === v)
             onChange(known ? { address: v, region: '', coords: known.coords } : { address: v, region: '', coords })
             setResults(null)
+            // typing only changes the words; say how to bring the pin along
+            setStatus(known || !v.trim() ? null : coords ? 'Press search to move the pin here too.' : 'Press search to pin it on the map.')
           }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search() } }}
           className="flex-1 min-w-0 px-2.5 text-[10px] outline-none placeholder:text-brand/80" />
-        {suggestions && <datalist id="host-places">{suggestions.map((s) => <option key={s.label} value={s.address}>{s.label}</option>)}</datalist>}
+        {suggestions && <datalist id={listId}>{suggestions.map((s) => <option key={s.label} value={s.address}>{s.label}</option>)}</datalist>}
         <button type="button" onClick={search} aria-label="Search the map" disabled={busy}
           className="press-deep grid place-items-center w-9 bg-brand text-white disabled:opacity-60">
           {busy ? <span className="size-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin" /> : <Icon name="search" size={15} />}
@@ -761,7 +770,7 @@ export function LocationPicker({ address, coords, onChange, suggestions }: {
         )}
       </div>
       <p className={`text-[8px] ${status ? 'text-ink' : 'text-muted'}`} aria-live="polite">
-        {status ?? (coords ? 'Drag the pin to move it. Joiners will see this spot on the event page.' : 'Pin the meeting point so joiners know where to go. Move the map with two fingers.')}
+        {status ?? (coords ? pinnedHint : emptyHint)}
       </p>
     </div>
   )

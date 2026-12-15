@@ -34,6 +34,11 @@ service cloud.firestore {
     }
 
     match /events/{eventId} {
+      function validPin(p) {
+        return p.keys().hasOnly(['lat', 'lng'])
+          && p.lat is number && math.abs(p.lat) <= 90
+          && p.lng is number && math.abs(p.lng) <= 180;
+      }
       function validEvent() {
         return shortString(data().title, 120)
           && shortString(data().location, 200)
@@ -41,10 +46,10 @@ service cloud.firestore {
           && data().images is list && data().images.size() >= 1 && data().images.size() <= 8
           && (!('highlights' in data()) || (data().highlights is list && data().highlights.size() <= 10))
           && (!('maxGroup' in data()) || data().maxGroup == null || (data().maxGroup is int && data().maxGroup >= 2 && data().maxGroup <= 999))
-          // the map pin, if there is one
-          && (!('coords' in data()) || (data().coords.keys().hasOnly(['lat', 'lng'])
-            && data().coords.lat is number && math.abs(data().coords.lat) <= 90
-            && data().coords.lng is number && math.abs(data().coords.lng) <= 180));
+          // the destination's map pin, then where the group stays or meets
+          && (!('coords' in data()) || validPin(data().coords))
+          && (!('stay' in data()) || shortString(data().stay, 200))
+          && (!('stayCoords' in data()) || validPin(data().stayCoords));
       }
       allow read: if signedIn();
       allow create: if signedIn()

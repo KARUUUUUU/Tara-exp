@@ -269,7 +269,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           .catch(logErr('host event'))
         return ref.id
       },
-      updateEvent: (id, e) => updateDoc(doc(db, 'events', id), { ...e, placeId: e.placeId ?? deleteField(), coords: e.coords ?? deleteField(), updatedAt: serverTimestamp() }),
+      updateEvent: (id, e) => updateDoc(doc(db, 'events', id), { ...e, placeId: e.placeId ?? deleteField(), coords: e.coords ?? deleteField(), stay: e.stay ?? deleteField(), stayCoords: e.stayCoords ?? deleteField(), updatedAt: serverTimestamp() }),
       deleteEvent: (id) => deleteDoc(doc(db, 'events', id)),
 
       updateProfile: async ({ firstName, lastName, handle, bio, avatar }) => {

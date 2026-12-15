@@ -58,8 +58,11 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
   const [title, setTitle] = useState(existing?.title ?? '')
   const [description, setDescription] = useState(existing?.description ?? '')
   const [price, setPrice] = useState(existing ? String(existing.price) : place ? String(place.perPax) : '')
-  const [where, setWhere] = useState(existing?.location ?? place?.address ?? '')
-  const [coords, setCoords] = useState<LatLng | undefined>(existing?.coords ?? place?.coords)
+  // the destination is what the maps show; where you'll be (a stay or meeting point) is optional
+  const [destination, setDestination] = useState(existing?.location ?? '')
+  const [coords, setCoords] = useState<LatLng | undefined>(existing?.coords)
+  const [where, setWhere] = useState(existing?.stay ?? place?.address ?? '')
+  const [whereCoords, setWhereCoords] = useState<LatLng | undefined>(existing?.stay ? existing.stayCoords : place?.coords)
   const [region, setRegion] = useState(existing?.region ?? '')
   const [dates, setDates] = useState<Range>(existing ? { start: existing.start, end: existing.end } : { start: null, end: null })
   const [inclusion, setInclusion] = useState('')
@@ -101,7 +104,8 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
     if (!title.trim()) errs.push('Add a title')
     if (!description.trim()) errs.push('Add a description')
     if (!(+price > 0)) errs.push('Set a cost per person')
-    if (!where.trim()) errs.push('Say where you’ll be')
+    if (!destination.trim()) errs.push('Add your destination')
+    else if (!coords) errs.push('Pin your destination: press search, or tap the map')
     if (!dates.start) errs.push('Pick your dates')
     else if (dates.start < today && dates.start !== existing?.start) errs.push('Pick dates that haven’t passed yet')
     if (group !== null && group < 2) errs.push('A group needs at least 2 people')
@@ -112,11 +116,13 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
 
     const inclusionIcon = (label: string): Amenity['icon'] =>
       existing?.inclusions.find((a) => a.label === label)?.icon ?? place?.amenities.find((a) => a.label === label)?.icon ?? iconFor(label)
-    const typedRegion = where.includes(',') ? where.split(',').pop()!.trim() : ''
+    const typedRegion = destination.includes(',') ? destination.split(',').pop()!.trim() : ''
+    const stay = where.trim() || undefined
 
     const input: EventInput = {
       title: title.trim(), description: description.trim(),
-      location: where.trim(), region: region || typedRegion || where.trim(), coords: coords ?? linkedPlace?.coords,
+      location: destination.trim(), region: region || typedRegion || destination.trim(), coords,
+      stay, stayCoords: stay ? whereCoords ?? linkedPlace?.coords : undefined,
       start: dates.start!, end: dates.end ?? dates.start!, price: Math.round(+price), images,
       highlights: stops, inclusions: inclusions.map((label) => ({ icon: inclusionIcon(label), label })),
       maxGroup: group, placeId: linkedPlace?.id,
@@ -212,11 +218,23 @@ function EventForm({ place, existing }: { place?: Place; existing?: TaraEvent })
           </section>
 
           <section className="space-y-3">
-            <SectionTitle>Where you&rsquo;ll be</SectionTitle>
+            <SectionTitle>Destination</SectionTitle>
             <div className="px-2">
-              <LocationPicker address={where} coords={coords}
+              <LocationPicker label="Destination" placeholder="Where is the trip going?" address={destination} coords={coords}
+                emptyHint="Pin where the trip is going. This is the spot shown on the Explore map."
+                pinnedHint="This spot shows on the Explore map. Drag the pin to move it."
+                onChange={(n) => { setDestination(n.address); setCoords(n.coords); if (n.region !== undefined) setRegion(n.region) }} />
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <SectionTitle>Where you&rsquo;ll be (optional)</SectionTitle>
+            <div className="px-2">
+              <LocationPicker label="Where you’ll be" placeholder="Where you’ll stay or meet up" address={where} coords={whereCoords}
+                emptyHint="Where the group stays or meets. Only shown on the event page, not on the Explore map."
+                pinnedHint="Only shown on the event page, not on the Explore map. Drag the pin to move it."
                 suggestions={places.map((p) => ({ label: p.name, address: p.address, coords: p.coords }))}
-                onChange={(n) => { setWhere(n.address); setCoords(n.coords); if (n.region !== undefined) setRegion(n.region) }} />
+                onChange={(n) => { setWhere(n.address); setWhereCoords(n.address.trim() ? n.coords : undefined) }} />
               {linkedPlace && (
                 <p className="mt-1.5 flex items-center gap-1 text-[9px]"><Icon name="home" size={11} className="text-brand" />Staying at <b className="font-medium">{linkedPlace.name}</b></p>
               )}

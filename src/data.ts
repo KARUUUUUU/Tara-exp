@@ -42,8 +42,11 @@ export type TaraEvent = {
   interestedExtra: number
   maxGroup: number | null
   placeId?: string
-  /** where the trip happens, pinned on the map */
+  /** the destination (`location`), pinned on the maps */
   coords?: LatLng
+  /** where the group stays or meets, if the host said; only shown on the event page */
+  stay?: string
+  stayCoords?: LatLng
 }
 
 export type Place = {
